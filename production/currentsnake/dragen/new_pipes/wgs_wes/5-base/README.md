@@ -1,7 +1,7 @@
 # DRAGEN 5-base gDNA: quick start
 
 ```bash
-run_snakemake_dragen.py /absolute/path/to/Unaligned/PROJECT 8 hg38 2 dn100v45 staging01
+run_snakemake_dragen.py /absolute/path/to/Unaligned/PROJECT 8 hg38 2 poolv45 staging01
 ```
 
 Run as `ccrsfifx` from the project's analysis directory. This route uses paired-end human WGS, the 5-base templates, and DRAGEN **4.5.4**.
@@ -27,7 +27,7 @@ cd /scratch/ccrsf_scratch/scratch/Analysis/RUN/PROJECT
 
 run_snakemake_dragen.py \
   /scratch/ccrsf_scratch/scratch/Illumina_Demultiplex/NovaSeq/RUN/Unaligned/PROJECT \
-  8 hg38 2 dn100v45 staging01
+  8 hg38 2 poolv45 staging01
 ```
 
 Arguments after the input path:
@@ -37,7 +37,7 @@ Arguments after the input path:
 | Pipeline | `8` = 5-base gDNA |
 | Reference | `hg38` |
 | Read layout | `2` = paired-end |
-| Node/version | `dn005v45`, `dn006v45`, `dn007v45`, `dn008v45`, or `dn100v45` |
+| Node/version | `poolv45` = up to four jobs on dn005-dn008; or individually: `dn005v45`, `dn006v45`, `dn007v45`, `dn008v45`, or `dn100v45` |
 | Staging | `staging01` = `/staging/test`; `staging02` = analysis directory |
 
 The wrapper copies `Snakefile`, `reference.py`, and `program.py`; creates FASTQ links, `fastq_list.csv`, `config.py`, `cluster.json`, and `submit.sh`; and performs dry-runs.
@@ -57,3 +57,13 @@ If a dry-run fails, read the end of `dryrun_all_commands.txt` or the displayed e
 - Conpair, DNA-damage estimation, Sequenza, and SigProfiler are excluded; Somalier remains for sample identity checks.
 
 Production templates: `/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base`. The separate prepare-only helper is documented in [README_SETUP.md](README_SETUP.md).
+
+## Parallel execution
+
+`poolv45` schedules each tumor/normal pair or sample as a separate Slurm job. A global `dragen_slots=4` resource cap and exclusive node allocations allow at most four appliance jobs at once. The pool uses partition `dragen`, excludes dn003/dn004, and checks the allocated hostname against dn005-dn008 before invoking DRAGEN. Individual node keys retain a one-appliance-job cap. Reports and usage aggregation run on CPU partitions.
+
+Jobs use separate staging subdirectories by project, rule, unit, and Slurm job ID. A matched normal shared by multiple pairs is linked from the first pair listed in contrast.csv and germline-called once. Joint genotyping waits for all normal gVCFs; usage aggregation waits for all appliance completions.
+
+Completion requires a successful command plus nonempty declared VCF/index, metrics, and applicable BAM/gVCF outputs. VCF headers and BAM quickchecks are checked before an atomic completion marker is written. A metrics file alone cannot skip an incomplete job. Existing completed pairs can be reused when their declared outputs are present and up to date.
+
+For existing projects, their copied Snakefile/config/cluster/submit files are not automatically upgraded by changing production templates. Do not run setup over a populated project. Migrate only an inactive project after reviewing its outputs and backing up its runtime files; this deployment does not modify existing project directories.

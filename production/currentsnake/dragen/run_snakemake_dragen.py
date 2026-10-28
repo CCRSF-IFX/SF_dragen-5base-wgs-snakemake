@@ -40,6 +40,7 @@ def print_usage():
     print("              6: gDNA Bisulfite Sequencing")
     print("              7: gDNA EMSeq")
     print("              8: 5-base gDNA (if contrast.csv not provided, then will run as germline analysis)")
+    print("              poolv45: 5-base only, up to four jobs on dn005-dn008 (4.5.4)")
     print("genome version:")
     print("              mm10")
     print("              hg19")
@@ -165,7 +166,9 @@ def handle_single_arg(arg):
 def prepare_dragen_environment(pipeline_num, genome, paired, dragen_version, staging):
     """Prepare the environment for DRAGEN pipeline execution"""
     dir1 = os.getcwd()
-    
+    if dragen_version == "poolv45" and pipeline_num != "8":
+        raise ValueError("poolv45 is supported only for pipeline 8")
+
     # Copy necessary files
     if pipeline_num == "8":
         template_dir = f"{PATHSCRIPTS}/dragen/new_pipes/wgs_wes/5-base"
@@ -178,6 +181,7 @@ def prepare_dragen_environment(pipeline_num, genome, paired, dragen_version, sta
     # Prepare cluster.json based on DRAGEN version/node
     # Map node versions to actual node names and partitions
     node_configs = {
+        "poolv45": {"nodelist": "poolv45", "partition": "dragen"},
         "dn003v42": {"nodelist": "dn003", "partition": "dragen"},
         "dn004v43": {"nodelist": "dn004", "partition": "dragen"},
         "dn004v44": {"nodelist": "dn004", "partition": "dragen"},
@@ -220,20 +224,14 @@ def prepare_dragen_environment(pipeline_num, genome, paired, dragen_version, sta
         f.write(cluster_json)
 
     if pipeline_num == "8":
-        with open("cluster.json") as f:
-            cluster = json.load(f)
-        route = f"{partition} --exclusive --nodelist={nodelist}"
-        for rule, values in cluster.items():
-            if rule.startswith("dragen_"):
-                values["partition"] = route
-        # Snakefile parses either a scheduler option or a plain numeric string.
-        cluster.setdefault("ancestry", {})["threads"] = "4"
-        with open("cluster.json", "w") as f:
-            json.dump(cluster, f, indent=4)
-            f.write("\n")
-    
+        helper = load_5base_helper()
+        node, partition = helper.validate_node(dragen_version)
+        helper.patch_cluster(Path("cluster.json"), node, partition)
+
     # Copy submit script
     shutil.copy(f"{PATHSCRIPTS}/submit_dragen_slurm.sh", "submit.sh")
+    if pipeline_num == "8":
+        helper.configure_submit(Path("submit.sh"), dragen_version)
     
     # Handle CS number in path
     current_dir = os.getcwd()
@@ -446,6 +444,7 @@ def create_config_file(abs_paths, pipeline_num, genome, paired, dragen_version, 
                 "dn005v43": "dragen-4.3.13",
                 "dn005v44": "dragen-4.4.7",
                 "dn005v45": "dragen-4.5.4",
+                "poolv45": "dragen-4.5.4",
                 "dn100v43": "dragen-4.3.13",
                 "dn100v44": "dragen-4.4.7",
                 "dn100v45": "dragen-4.5.4",
@@ -473,27 +472,36 @@ def create_config_file(abs_paths, pipeline_num, genome, paired, dragen_version, 
             else:
                 config_file.write('staging="/staging/test"\n')
             
+            if pipeline_num == "8":
+                config_file.write(f'dragen_node="{dragen_version}"\n')
+                config_file.write(f'max_dragen_jobs={4 if dragen_version == "poolv45" else 1}\n')
+
             # Set superfreq for certain pipelines
             #if pipeline_num in ("1", "2"):
             #    config_file.write('superfreq=False\n')
 
 
-def preflight_option8(unaligned_path, genome, paired, dragen_version, staging):
-    """Validate the pinned 5-base route completely before creating any files."""
-    if genome != "hg38" or paired != "2":
-        raise ValueError("option 8 requires hg38 paired-end input (paired=2)")
-    if dragen_version not in ("dn005v45", "dn006v45", "dn007v45", "dn008v45", "dn100v45"):
-        raise ValueError("option 8 requires a supported DRAGEN 4.5.4 node key")
-    if staging not in ("staging01", "staging02"):
-        raise ValueError("option 8 staging must be staging01 or staging02")
-    if "," in unaligned_path:
-        raise ValueError("option 8 accepts exactly one unaligned directory")
+def load_5base_helper():
     helper_path = Path(PATHSCRIPTS) / "dragen/new_pipes/wgs_wes/5-base/setup_5base.py"
     spec = importlib.util.spec_from_file_location("dragen_5base_preflight", str(helper_path))
     if spec is None or spec.loader is None:
         raise ValueError("cannot load the 5-base validation helper")
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
+    return helper
+
+
+def preflight_option8(unaligned_path, genome, paired, dragen_version, staging):
+    """Validate the pinned 5-base route completely before creating any files."""
+    if genome != "hg38" or paired != "2":
+        raise ValueError("option 8 requires hg38 paired-end input (paired=2)")
+    if dragen_version not in ("dn005v45", "dn006v45", "dn007v45", "dn008v45", "dn100v45", "poolv45"):
+        raise ValueError("option 8 requires a supported DRAGEN 4.5.4 node key")
+    if staging not in ("staging01", "staging02"):
+        raise ValueError("option 8 staging must be staging01 or staging02")
+    if "," in unaligned_path:
+        raise ValueError("option 8 accepts exactly one unaligned directory")
+    helper = load_5base_helper()
     unaligned = Path(unaligned_path).expanduser().resolve()
     analysis = Path.cwd().resolve()
     helper.check_analysis_target(analysis, unaligned)

@@ -1,20 +1,22 @@
 # DRAGEN 5-base WGS Snakemake pipeline
 
 ```bash
-run_snakemake_dragen.py /path/to/Unaligned/PROJECT 8 hg38 2 dn008v45 staging01
+run_snakemake_dragen.py /path/to/Unaligned/PROJECT 8 hg38 2 poolv45 staging01
 ```
 
 Human paired-end WGS with Illumina 5-base methylation preparation, hg38, and DRAGEN **4.5.4**. This is the WGS/gDNA pipeline; the separate cfDNA repository is [SF_dragen-5base-cfdna-snakemake](https://github.com/CCRSF-IFX/SF_dragen-5base-cfdna-snakemake).
 
 ## Status
 
-This repository records the current production source baseline captured on **2026-10-28**, before the proposed four-node parallelization. DRAGEN analyses currently execute sequentially within stage-level rules and use the single node selected in the wrapper. The proposed dn005/dn006/dn007/dn008 pool is **not implemented** in this baseline.
+The pipeline supports per-pair/per-sample DRAGEN jobs and the `poolv45` node pool, allowing up to four appliance jobs concurrently on dn005, dn006, dn007, and dn008. Each job requests one exclusive node. Actual concurrency depends on node availability and account/QoS limits.
+
+The original sequential production source is preserved at tag `baseline-sequential-20261028` (commit `2c213e3`). See [parallelization details](docs/PARALLELIZATION.md) for scheduling, output checks, and restart behavior.
 
 ## Run on FRCE
 
 1. Log in as `ccrsfifx` and enter a new analysis directory named `Analysis/RUN/PROJECT`. It must be empty or contain only a regular `contrast.csv`.
 2. For paired somatic analysis, create a headerless `contrast.csv` with tumor, normal, and optional FFPE `yes`/`no` columns. For example: `TUMOR_01,NORMAL_01,no`. Omit the file for germline analysis.
-3. Run the command above against one demultiplexed project containing one R1/R2 pair per sample. Supported node keys: `dn005v45`, `dn006v45`, `dn007v45`, `dn008v45`, and `dn100v45`. `staging01` uses `/staging/test`; `staging02` uses the analysis directory.
+3. Run the command above against one demultiplexed project containing one R1/R2 pair per sample. Supported selections: `poolv45` (four-node pool), `dn005v45`, `dn006v45`, `dn007v45`, `dn008v45`, and `dn100v45` (individual selections run one appliance job at a time). `staging01` uses `/staging/test`; `staging02` uses the analysis directory.
 4. Review `config.py`, `cluster.json`, `submit.sh`, and `dryrun_all_commands.txt`. Enter `n` at the submission prompt to stop after setup or `y` to submit.
 
 The setup copies the dedicated 5-base Snakefile/reference/program templates and generates project configuration and FASTQ links. For an already configured, inactive project, `run_snakemake_dragen.py --rerun` dry-runs and prompts for submission. It unlocks the directory; do not use it while a workflow is active.

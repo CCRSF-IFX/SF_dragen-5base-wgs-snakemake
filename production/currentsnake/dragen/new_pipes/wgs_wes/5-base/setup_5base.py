@@ -35,6 +35,7 @@ NODE_CONFIG = {
     "dn007v45": ("dn007", "dragen"),
     "dn008v45": ("dn008", "dragen"),
     "dn100v45": ("dn100", "nci-dragen"),
+    "poolv45": ("poolv45", "dragen"),
 }
 FASTQ_RE = re.compile(r"^(?P<stem>.+)_R(?P<read>[12])_001\.fastq\.gz$")
 VERSION_RE = re.compile(r"(?<!\d)4[._-]5[._-]4(?!\d)")
@@ -291,25 +292,46 @@ def validate_templates(base: Path, helper_base: Optional[Path] = None) -> None:
         raise SetupError("missing local 5-base template(s): " + ", ".join(extra_missing))
 
 
+APPLIANCE_RULES = {"dragen_somatic", "dragen_tumor_only", "dragen_germ", "dragen_pair_germ", "dragen_joint"}
+
+def cluster_route(node: str, partition: str) -> str:
+    if node == "poolv45":
+        # FRCE dragen currently contains dn003-dn008. The runtime host guard
+        # also enforces the explicit four-node allowlist before DRAGEN starts.
+        return "dragen --exclusive --exclude=dn003,dn004"
+    return f"{partition} --exclusive --nodelist={node}"
+
+def configure_submit(path: Path, node_key: str) -> None:
+    limit = 4 if node_key == "poolv45" else 1
+    text = path.read_text()
+    if "--resources dragen_slots=" in text:
+        text = re.sub(r"--resources dragen_slots=\d+", f"--resources dragen_slots={limit}", text)
+    else:
+        if text.count(" -j 100 ") != 1:
+            raise SetupError("unexpected submit template: cannot install DRAGEN concurrency cap")
+        text = text.replace(" -j 100 ", f" -j 100 --resources dragen_slots={limit} ")
+    path.write_text(text)
+
 def patch_cluster(path: Path, node: str, partition: str) -> None:
-    with path.open() as handle:
-        cluster = json.load(handle)
-    required = {"dragen_somatic", "dragen_tumor_only", "dragen_germ", "dragen_pair_germ", "dragen_joint"}
-    absent = sorted(required - set(cluster))
+    cluster = json.loads(path.read_text())
+    absent = sorted(APPLIANCE_RULES - set(cluster))
     if absent:
         raise SetupError("cluster template lacks active DRAGEN rule(s): " + ", ".join(absent))
-    route = f"{partition} --exclusive --nodelist={node}"
-    for rule in (name for name in cluster if name.startswith("dragen_")):
-        cluster[rule]["partition"] = route
+    for rule in APPLIANCE_RULES:
+        cluster[rule]["partition"] = cluster_route(node, partition)
+    # Report generation and usage aggregation are CPU jobs, not appliance jobs.
+    cluster["dragen_report"]["partition"] = "short"
+    cluster.setdefault("dragen_usage", {}).update({"partition": "norm", "threads": "1", "mem": "4g", "time": "01:00:00"})
     cluster.setdefault("ancestry", {}).update({"partition": "norm", "mem": "16g", "time": "12:00:00", "threads": "4"})
     path.write_text(json.dumps(cluster, indent=4) + "\n")
 
 
-def write_config(path: Path, unaligned: Path, analysis: Path) -> None:
+def write_config(path: Path, unaligned: Path, analysis: Path, node_key: str = "dn008v45") -> None:
     path.write_text(
         f'unaligned={json.dumps(str(unaligned))}\nanalysis={json.dumps(str(analysis))}\n'
-        'pipeline="2"\nref="hg38"\npaired="2"\nversion="dragen-4.5.4"\n'
+        'pipeline="8"\nref="hg38"\npaired="2"\nversion="dragen-4.5.4"\n'
         f'staging={json.dumps(str(analysis))}\n'
+        f'dragen_node={json.dumps(node_key)}\nmax_dragen_jobs={4 if node_key == "poolv45" else 1}\n'
     )
 
 
@@ -321,14 +343,14 @@ def verify_generated(
     helper_base: Path,
 ) -> None:
     config = (stage / "config.py").read_text()
-    if not all(token in config for token in ('pipeline="2"', 'ref="hg38"', 'paired="2"', 'version="dragen-4.5.4"')):
+    if not all(token in config for token in ('pipeline="8"', 'ref="hg38"', 'paired="2"', 'version="dragen-4.5.4"')):
         raise SetupError("generated config escaped the pinned route")
     if f'staging={json.dumps(str(analysis))}' not in config:
         raise SetupError("generated config does not stage in the analysis directory")
     with (stage / "cluster.json").open() as handle:
         cluster = json.load(handle)
     for rule, values in cluster.items():
-        if rule.startswith("dragen_") and f"--nodelist={node}" not in values.get("partition", ""):
+        if rule in APPLIANCE_RULES and values.get("partition") != cluster_route(node, validate_node(node + "v45")[1] if node != "poolv45" else "dragen"):
             raise SetupError(f"DRAGEN cluster route is inconsistent for {rule}")
     with (stage / "fastq_list.csv").open(newline="") as handle:
         rows = list(csv.DictReader(handle))
@@ -372,17 +394,18 @@ def setup(args: argparse.Namespace) -> None:
         stage = Path(temp_name)
         with working_directory(stage):
             try:
-                helper_node = args.node if args.node != "dn005v45" else "dn008v45"
-                launcher.prepare_dragen_environment("2", "hg38", "2", helper_node, "staging02")
+                helper_node = args.node if args.node != "poolv45" else "dn008v45"
+                launcher.prepare_dragen_environment("8", "hg38", "2", args.node, "staging02")
                 launcher.create_fastq_links(str(unaligned), "WGS")
-                launcher.create_config_file(str(unaligned), "2", "hg38", "2", args.node, "staging02")
+                launcher.create_config_file(str(unaligned), "8", "hg38", "2", args.node, "staging02")
             except SystemExit as exc:
                 raise SetupError(f"generic launcher helper failed ({exc.code})") from exc
         for name in template_names(template_dir):
             shutil.copy2(template_dir / name, stage / name)
         # Preserve the reviewed SLURM wrapper as submit.sh. This setup never executes it.
-        write_config(stage / "config.py", unaligned, analysis)
+        write_config(stage / "config.py", unaligned, analysis, args.node)
         patch_cluster(stage / "cluster.json", node, partition)
+        configure_submit(stage / "submit.sh", args.node)
         if selected_contrast:
             shutil.copy2(selected_contrast, stage / "contrast.csv")
         verify_generated(stage, analysis, pairs, node, template_dir)

@@ -12,12 +12,12 @@ Deploy it beside the approved `Snakefile`, `reference.py`, `program.py`, `run_re
 
 ```bash
 python setup_5base.py UNALIGNED_DIRECTORY ANALYSIS_DIRECTORY \
-  [--node dn008v45] [--contrast /path/to/contrast.csv]
+  [--node poolv45] [--contrast /path/to/contrast.csv]
 ```
 
 The analysis directory must be absent/empty or contain only a regular `contrast.csv`, and it must not contain or be contained by the unaligned directory. Omit `--contrast` for germline analysis. Contrast fields with leading/trailing whitespace are rejected to match the deployed Snakefile parser exactly. Existing `fastq_list.csv` files are unsupported; the manifest is regenerated only after validating exactly one readable, nonempty R1/R2 pair per sample. Multi-lane inputs are rejected.
 
-Allowed node keys are `dn005v45`, `dn006v45`, `dn007v45`, `dn008v45`, and `dn100v45`. Node selection is validated against this explicit allowlist; Slurm `ActiveFeatures` is scheduling state, not an inventory of installed binaries, and is not used for version gating. The reviewed `Snakefile` explicitly selects `/opt/dragen/4.5.4/bin/dragen`.
+Allowed node keys are `poolv45` (dn005-dn008, up to four jobs), `dn005v45`, `dn006v45`, `dn007v45`, `dn008v45`, and `dn100v45`. Node selection is validated against this explicit allowlist; Slurm `ActiveFeatures` is scheduling state, not an inventory of installed binaries, and is not used for version gating. The reviewed `Snakefile` explicitly selects `/opt/dragen/4.5.4/bin/dragen`.
 
 On success, the analysis directory contains the templates, pinned `config.py`, validated FASTQ links/manifest, normalized `cluster.json`, preserved reviewed `submit.sh`, and `dryrun_all_commands.txt`. The setup action stops there. Any future launch of `submit.sh` is a separate, explicit supervisor-approved action.
 
@@ -26,7 +26,7 @@ On success, the analysis directory contains the templates, pinned `config.py`, v
 ```bash
 python -m py_compile setup_5base.py
 python setup_5base.py --help
-python -m unittest discover -s tests -v
+python -m unittest discover -s /path/to/checkout/tests -p "test_*.py" -v
 ```
 
-The tests are setup-validation only and mock integration actions; they do not call Snakemake, submit jobs, or run scientific analysis.
+The runtime guard tests mock scientific execution. The separate checkout tests/validate_parallel.py performs genuine Snakemake dry-runs and DAG checks in isolated fixtures; it never submits or runs analysis. Run that integration driver with the site Python 3.7.1 and a new writable validation directory. The helper generates native pipeline=8 configuration and a capped submit script.

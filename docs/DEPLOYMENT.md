@@ -10,4 +10,4 @@ External dependencies remain installed on FRCE: Python 3.7.1 and Snakemake 5.8.1
 
 The workflow includes reporting, archival copies, metadata generation, and email hooks. Running it is more than variant calling. A dry-run or syntax check must not be represented as execution of these downstream stages.
 
-Future parallelization should be developed after this baseline: per-pair/per-sample jobs, explicit dependencies, isolated staging directories, exclusive node allocations, and a four-appliance limit. It must be tested separately before deployment or submission.
+Parallelization now implements: per-pair/per-sample jobs, explicit dependencies, isolated staging directories, exclusive node allocations, and a four-appliance limit. See PARALLELIZATION.md for validation. No analysis submission is part of source deployment.
