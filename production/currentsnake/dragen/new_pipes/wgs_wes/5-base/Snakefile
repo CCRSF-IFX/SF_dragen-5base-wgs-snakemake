@@ -1,0 +1,1055 @@
+#Snakefile for Dragen DNA pipeline
+
+import config
+import reference
+import program
+from snakemake.utils import R
+import glob
+import json
+import os
+from os import listdir
+from os.path import isfile, isdir, join
+import os.path as path
+from xml.dom import minidom
+import pandas as pd
+
+class classSample:
+    'sample object containing references'
+    def __init__(self, attributes, values):
+        self.attribute2value = dict()
+        for i in range(0, len(attributes)):
+            if values[i] == "":
+                values[i] = "Unspecified"
+            self.attribute2value[attributes[i]] = values[i]
+        self.flag = 1
+    def addAttribute(self, attribute, value):
+        self.attribute2value[attribute] = value
+
+shell.executable("/bin/bash")
+shell.prefix("source /etc/profile.d/modules.sh; ")
+
+copydir = "/mnt/ccrsf-ifx/Report_archive/report_archive_illumina"
+makefilebase = config.analysis + "/fastq/"
+project_name = os.path.basename(config.analysis)
+searchterms = project_name.split("_")
+date = searchterms[-1]
+pi_name = searchterms[0]
+csas = '00000'
+for searchterm in searchterms:
+    if searchterm.startswith("CS0"):
+        csas = searchterm[-5:]
+
+analysis = config.analysis
+# Illumina 5-base reads require conversion-aware contamination/ancestry QC.
+verifybamid_bin = "/mnt/ccrsf-ifx/Software/tools/verifybamid/2.0.4/VerifyBamID"
+verifybamid_mode = "--Methylation"
+include: program.runParametersImport
+currentRunName = analysis.split('/')[-2]
+(RTAVersion, flowcell, workFlowType, flowcellMode, chemistry, chemistryVersion, xmlRunParametersPath, xmlRunInfoPath) = runParametersXmlPath(currentRunName)
+currentFlowcell = flowcell
+(currentXmlRunParametersPath, currentXmlRunInfoPath) = (xmlRunParametersPath, xmlRunInfoPath)
+unalignedPaths = config.unaligned.split(",")
+run_names = []
+flowcells = []
+xmlRunParametersPaths = []
+xmlRunInfoPaths = []
+currentUnalignedPath = ""
+for unalignedPath in unalignedPaths:
+    if currentRunName in unalignedPath:
+        currentUnalignedPath = unalignedPath
+    run_names.append(unalignedPath.split('/')[-3])
+    (RTAVersion, flowcell, workFlowType, flowcellMode, chemistry, chemistryVersion, xmlRunParametersPath, xmlRunInfoPath) = runParametersXmlPath(unalignedPath.split('/')[-3])
+    flowcells.append(flowcell)
+    xmlRunParametersPaths.append (xmlRunParametersPath)
+    xmlRunInfoPaths.append(xmlRunInfoPath)
+one_up = path.abspath(path.join(os.getcwd(),"../"))
+report_result = one_up + "/" + project_name + "_" + currentFlowcell + ".xlsx"
+copy_result = one_up + "/" + project_name + "_" + currentFlowcell + "_copy.txt"
+
+metalog = one_up + "/csafe_" + project_name + "_" + currentRunName + "_fastqFileList.log"
+dreport = one_up + "/" + project_name + "_" + currentFlowcell + "_dragen.xlsx"
+wreport = one_up + "/" + project_name + "_" + currentFlowcell + "_dragen.docx"
+dragenUsage = f'{one_up}/dragen_usage_{project_name}.csv'
+
+contrastPairs = []
+tumorOnly = []
+normalOnly = []
+samples = []
+tumorSamples = []
+normalSamples = []
+sampleName2FFPE = {}
+
+#Try to parse the contrast file, if none is found then will run all samples as normal only germline analysis
+try:
+    file = open("contrast.csv", 'r')
+    lln = file.readlines()
+    file.close()
+
+    for line in lln:
+        line = line.strip()
+        if line.split(",")[0] not in samples and len(line.split(",")[0]) != 0:
+            samples.append(line.split(",")[0])
+            tumorSamples.append(line.split(",")[0])
+        if line.split(",")[1] not in samples and len(line.split(",")[1]) != 0:
+            samples.append(line.split(",")[1])
+            normalSamples.append(line.split(",")[1])
+        if len(line.split(",")[0]) != 0 and len(line.split(",")[1]) != 0:
+            contrastPairs.append(line.split(",")[0] + "_vs_" + line.split(",")[1])
+        elif len(line.split(",")[0]) != 0 and len(line.split(",")[1]) == 0:
+            tumorOnly.append(line.split(",")[0])
+        elif len(line.split(",")[0]) == 0 and len(line.split(",")[1]) != 0:
+            normalOnly.append(line.split(",")[1])
+        if len(line.split(",")) > 2 and (line.split(",")[2] == "yes" or line.split(",")[2] == "Y"):
+            sampleName2FFPE[line.split(",")[0]] = classSample(['FFPE'], ['true'])
+            sampleName2FFPE[line.split(",")[1]] = classSample(['FFPE'], ['true'])
+        elif len(line.split(",")) > 2 and (line.split(",")[2] == "no" or line.split(",")[2] == "N"):
+            sampleName2FFPE[line.split(",")[0]] = classSample(['FFPE'], ['false'])
+            sampleName2FFPE[line.split(",")[1]] = classSample(['FFPE'], ['false'])
+        else:
+            sampleName2FFPE[line.split(",")[0]] = classSample(['FFPE'], ['false'])
+            sampleName2FFPE[line.split(",")[1]] = classSample(['FFPE'], ['false'])
+except:
+    fastqFileNames = [os.path.basename(file).split('.')[0] for file in glob.glob(makefilebase+'/*')]
+    samps = []
+    for item in fastqFileNames:
+        newvar = item.split("_R1")
+        othervar = item.split("_R2")
+        samps.append(newvar[0])
+    new = []
+    for item in samps:
+        if '_R2_' not in item:
+            new.append(item)
+    samples = [s.replace('Sample_', '') for s in new]
+    normalOnly = samples
+    normalSamples = samples
+
+pair2sample = dict()
+sample2firstPair = dict()
+sample2count = dict()
+for i in range(0, len(contrastPairs)):
+    pair2sample[contrastPairs[i]] = contrastPairs[i].split("_vs_")
+    for sample in pair2sample[contrastPairs[i]]:
+        if sample in sample2count:
+            sample2count[sample] += 1
+        else:
+            sample2count[sample] = 1
+            sample2firstPair[sample] = contrastPairs[i]
+
+sampleList = []
+for pair in contrastPairs:
+    for sample in pair.split("_vs_"):
+        sampleList.append(f'Pair_{pair}/{sample}')
+
+#Currently will not run any tumor or normal only sample that shows up in a pair
+tumorOnly = list(set(tumorOnly) - set(sample2firstPair.keys()))
+tumorOnly.sort()
+normalOnly = list(set(normalOnly) - set(sample2firstPair.keys()))
+normalOnly.sort()
+
+if len(set(tumorOnly).intersection(normalOnly)) > 0:
+    raise SampleError(f"The following samples are listed for both tumor-only and germline analysis: ' '.join(set(tumorOnly).intersection(normalOnly))")
+
+for sampleName in samples:
+    os.makedirs(f"QC/Sample_{sampleName}", mode=0o775, exist_ok=True)
+
+with open(config.analysis + '/cluster.json') as file:
+    clusterConfig = json.load(file)
+
+def combine_and_variant_analysis():
+    outputs = list()
+    pipelines = list()
+    if len(contrastPairs) > 0:
+        pipelines.append("somatic")
+    if len(tumorOnly) > 0:
+        pipelines.append("tumor-only")
+    if len(normalOnly) > 0:
+        pipelines.append("germline")
+
+    if config.ref != "hg38" and config.ref != "hg19":
+        outputs.append("cravat_complete.txt")
+    else:
+        outputs = [f"cravat_{i}_complete.txt" for i in set(pipelines) - set(["germline"])]
+    outputs += [f"combine_maf_{i}_complete.txt" for i in pipelines]
+    return(outputs)
+
+def combine_maf_complete():
+    outputs = list()
+    if len(contrastPairs) > 0:
+        outputs.append("combine_maf_somatic_complete.txt")
+    if len(tumorOnly) > 0:
+        outputs.append("combine_maf_tumor-only_complete.txt")
+    if len(normalOnly) > 0:
+        outputs.append("combine_maf_germline_complete.txt")
+    return(outputs)
+
+def joint_rule_all():
+    output = []
+    if len(normalSamples) > 0:
+        output.append("joint.hard-filtered.pass.vcf.gz")
+    return(output)
+
+def genome_specific_rules():
+    output = []
+    if config.ref == "hg38" or config.ref == "hg19":
+        output.append("combine_ancestry_complete.txt")
+        output.append("somalier/somalier.infer.html")
+    return(output)
+
+localrules: chgnm
+
+rule all:
+    input: expand("Sample_{sample}/{sample}_vcf2maf_complete.txt", sample=normalOnly) if len(normalOnly) > 0 else [], combine_and_variant_analysis(), expand("Pair_{pair}/{pair}_gzip_pass_snv_vcf_complete.txt", pair=contrastPairs), expand("Sample_{sample}/{sample}_gzip_pass_snv_vcf_complete.txt", sample=tumorOnly), expand("QC/Sample_{sample}/{sample}.krona.html", sample=samples), project_name + "_" + currentFlowcell + "_multiqc.html", project_name + "_" + currentFlowcell + "_multiqc_kraken.html", report_result, dreport, wreport, dragenUsage, joint_rule_all(), genome_specific_rules(), metalog, copy_result
+
+def select_dragen_version(configversion):
+    if configversion != "dragen-4.5.4":
+        raise ValueError("5-base WGS supports only config.version='dragen-4.5.4'")
+    return "/opt/dragen/4.5.4/bin/dragen "
+
+#Dragen analysis currently runs in the order of Somatic, Tumor-Only, Germline, Somatic SV, Tumor-Only SV, Germline SV, Somatic Normals Germline, Germline Joint
+rule dragen_somatic:
+    input: ["fastq_list.csv", "rewrite_complete.txt"] if config.pipeline in ["3", "4"] else "fastq_list.csv"
+    output: expand("Pair_{pair}/{pair}_complete.txt", pair=contrastPairs)
+    run:
+        import sys
+        count = 0
+        numCombine = str(len(contrastPairs))
+        for pair in contrastPairs:
+            count += 1
+            tumorSampleName = pair.split('_vs_')[0]
+            normalSampleName = pair.split('_vs_')[1]
+            
+            command = select_dragen_version(config.version)            
+            command2 = command
+            # Construct base command line
+            command += (
+                f"-f -r {reference.ref1} "
+                f"--intermediate-results-dir {config.staging} "
+                f"--output-directory {analysis}/Pair_{pair} "
+                f"--tumor-fastq-list-sample-id {tumorSampleName} "
+                f"--tumor-fastq-list {analysis}/fastq_list.csv "
+                f"--fastq-list-sample-id {normalSampleName} "
+                f"--fastq-list {analysis}/fastq_list.csv "
+                f"--read-trimmers polyg,adapter,fixed-len "
+                f"--trim-adapter-read1 {program.dragenAdapterR1} "
+                f"--trim-adapter-read2 {program.dragenAdapterR2} "
+                f"--trim-r1-5prime 10 --trim-r1-3prime 10 --trim-r2-5prime 10 --trim-r2-3prime 10 "
+                f"--soft-read-trimmers none " 
+                f"--methylation-conversion illumina --methylation-generate-cytosine-report true --methylation-compress-cx-report true "
+                f"--mbias-report-include-overlaps false "
+                f"--enable-duplicate-marking true "
+                f"--enable-variant-caller true "
+                f"--output-file-prefix {pair} "
+                f"--enable-map-align-output true "
+                f"--enable-bam-indexing true "
+                f"--enable-sv true "
+                f"--vc-enable-unequal-ntd-errors {sampleName2FFPE[tumorSampleName].attribute2value['FFPE']} "
+		        f"--enable-watchdog false "
+                f"1>{analysis}/Pair_{pair}/{pair}_dragen.log 2>{analysis}/Pair_{pair}/{pair}_dragen.err "
+            )
+            # WES and hg38
+            if (config.pipeline == "1" or config.pipeline == "3") and config.ref == "hg38":
+                command += (
+                    f"--vc-target-bed {reference.dragen_bed} "
+                    f"--sv-exome true "
+                    f"--vc-systematic-noise {reference.systematic_noise} "
+                    f"--enable-variant-annotation true "
+                    f"--variant-annotation-data {reference.nirvana} "
+                    f"--variant-annotation-assembly GRCh38 "
+                )
+                # command2 += (
+                #     f"-r {reference.ref1} "
+                #     f"--intermediate-results-dir {config.staging} "
+                #     f"--output-directory {analysis}/Pair_{pair} "                    
+                #     f"--output-file-prefix {pair} "
+                #     f"--enable-map-align false "
+                #     f"--enable-cnv true "
+                #     f"--tumor-bam-input {analysis}/Pair_{pair}/{pair}_tumor.bam "
+                #     f"--cnv-target-bed {reference.dragen_bed} "
+                #     f"--cnv-normals-list {reference.cnv_pon} "
+                #     f"1>>{analysis}/Pair_{pair}/{pair}_dragen.log 2>>{analysis}/Pair_{pair}/{pair}_dragen.err "
+                # )
+            # WES for other genomes (mm10 or dog)
+            elif (config.pipeline == "1" or config.pipeline == "3") and config.ref != "hg38":
+                command += (
+                    f"--vc-target-bed {reference.dragen_bed} "
+                    f"--sv-exome true "
+                    f"--vc-skip-germline-tagging true "
+                )
+                # command2 += (
+                #     f"-r {reference.ref1} "
+                #     f"--intermediate-results-dir {config.staging} "
+                #     f"--output-directory {analysis}/Pair_{pair} "                    
+                #     f"--output-file-prefix {pair} "
+                #     f"--enable-map-align false "
+                #     f"--enable-cnv true "
+                #     f"--tumor-bam-input {analysis}/Pair_{pair}/{pair}_tumor.bam "
+                #     f"--cnv-target-bed {reference.dragen_bed} "
+                #     f"--cnv-normals-list {reference.cnv_pon} "
+                #     f"1>>{analysis}/Pair_{pair}/{pair}_dragen.log 2>>{analysis}/Pair_{pair}/{pair}_dragen.err "
+                # )
+            # WGS for hg38
+            elif config.pipeline in ("2", "4", "8") and config.ref == "hg38":
+                command += (
+                    f"--enable-cnv true "
+                    f"--cnv-use-somatic-vc-baf true "
+                    f"--qc-somatic-contam-vcf {reference.sample_cross_contamination} "
+                    f"--vc-systematic-noise {reference.systematic_noise} "
+                    f"--enable-variant-annotation true "
+                    f"--variant-annotation-data {reference.nirvana} "
+                    f"--variant-annotation-assembly GRCh38 "
+                    f"--panel-of-normals {reference.pon} "
+                    f"--cosmic {reference.cosmic} "
+                    f"--sv-systematic-noise {reference.systematic_noise_sv}"
+                )
+            # WGS for mm10 or dog
+            elif config.pipeline in ("2", "4", "8") and config.ref != "hg38":
+                command += (
+                    f"--enable-cnv true "
+                    f"--cnv-use-somatic-vc-baf true "
+                    f"--vc-skip-germline-tagging true "
+                )
+
+            countCombine = str(count)
+            if os.path.isfile(f"Pair_{pair}/{pair}.vc_metrics.csv"):# and os.path.isfile(f"Pair_{pair}/{pair}.cnv_metrics.csv"):
+                shell(f'echo "{pair} is complete" > Pair_{pair}/{pair}_complete.txt')
+            else:
+                shell(f'echo "Running dragen for pair {pair}: {countCombine} out of {numCombine} pairs..." >> dragen_tracking.log')
+                shell(f'echo "{command}" > Pair_{pair}/{pair}_somatic_command.txt')
+                shell(f'{command} && echo "dragen_somatic of {pair} is complete" > Pair_{pair}/{pair}_complete.txt')
+
+
+                # shell(f'echo "Running dragen for pair {pair}: {countCombine} out of {numCombine} pairs..." >> dragen_tracking.log')
+                # shell(f'echo "{command}" > Pair_{pair}/{pair}_somatic_command.txt')
+                # if command2.endswith("dragen "):
+                #     shell(f'{command} && echo "dragen_somatic of {pair} is complete" > Pair_{pair}/{pair}_complete.txt')
+                # else:
+                #     shell(f'echo "{command2}" >> Pair_{pair}/{pair}_somatic_command.txt')
+                #     shell(f'{command} && {command2} && echo "dragen_somatic of {pair} is complete" > Pair_{pair}/{pair}_complete.txt')
+
+rule dragen_tumor_only:
+    input: rules.dragen_somatic.output, fastq_list = "fastq_list.csv"
+    output: expand("Sample_{sample}/{sample}_complete.txt", sample=tumorOnly)
+    run:
+        import sys
+        count = 0
+        numSamples = str(len(tumorOnly))
+        for sample in tumorOnly:
+            count += 1
+            
+            command = select_dragen_version(config.version)
+            command2 = command
+            command += (
+                f"-f -r {reference.ref1} "
+                f"--intermediate-results-dir {config.staging} "
+                f"--output-directory {analysis}/Sample_{sample} "
+                f"--tumor-fastq-list-sample-id {sample} "
+                f"--tumor-fastq-list {analysis}/{input.fastq_list} "
+                f"--read-trimmers polyg,adapter,fixed-len "
+                f"--trim-adapter-read1 {program.dragenAdapterR1} "
+                f"--trim-adapter-read2 {program.dragenAdapterR2} "
+                f"--trim-r1-5prime 10 --trim-r1-3prime 10 --trim-r2-5prime 10 --trim-r2-3prime 10 "
+                f"--soft-read-trimmers none " 
+                f"--methylation-conversion illumina --methylation-generate-cytosine-report true --methylation-compress-cx-report true "
+                f"--mbias-report-include-overlaps false "
+                f"--enable-variant-caller true "
+                f"--enable-duplicate-marking true "
+                f"--output-file-prefix {sample} "
+                f"--enable-map-align-output true "
+                f"--enable-bam-indexing true "
+                f"--enable-sv true "
+                f"--enable-watchdog false "               
+                f"1>{analysis}/Sample_{sample}/{sample}_dragen.log 2>{analysis}/Sample_{sample}/{sample}_dragen.err "
+            )
+            # WES and hg38
+            if (config.pipeline == "1" or config.pipeline == "3") and config.ref == "hg38":
+                command += (
+                    f"--vc-target-bed {reference.dragen_bed} "
+                    f"--sv-exome true "
+                    f"--vc-enable-germline-tagging true "
+                    f"--vc-systematic-noise {reference.systematic_noise} "
+                    f"--enable-variant-annotation true "
+                    f"--variant-annotation-data {reference.nirvana} "
+                    f"--variant-annotation-assembly GRCh38 "
+                )    
+                # command2 += (
+                #     f"-r {reference.ref1} "
+                #     f"--intermediate-results-dir {config.staging} "
+                #     f"--output-directory {analysis}/Sample_{sample} "                    
+                #     f"--output-file-prefix {sample} "
+                #     f"--enable-map-align false "
+                #     f"--enable-cnv true "
+                #     f"--tumor-bam-input {analysis}/Sample_{sample}/{sample}_tumor.bam "
+                #     f"--cnv-target-bed {reference.dragen_bed} "
+                #     f"--cnv-normals-list {reference.cnv_pon} "
+                #     f"1>>{analysis}/Sample_{sample}/{sample}_dragen.log 2>>{analysis}/Sample_{sample}/{sample}_dragen.err "
+                # )    
+            # WES for other genomes (mm10 or dog)
+            elif (config.pipeline == "1" or config.pipeline == "3") and config.ref != "hg38":
+                command += (
+                    f"--vc-target-bed {reference.dragen_bed} "
+                    f"--sv-exome true "
+                    f"--vc-skip-germline-tagging true "
+                    f"--vc-systematic-noise NONE "
+                )
+                # command2 += (
+                #     f"-r {reference.ref1} "
+                #     f"--intermediate-results-dir {config.staging} "
+                #     f"--output-directory {analysis}/Sample_{sample} "                    
+                #     f"--output-file-prefix {sample} "
+                #     f"--enable-map-align false "
+                #     f"--enable-cnv true "
+                #     f"--tumor-bam-input {analysis}/Sample_{sample}/{sample}_tumor.bam "
+                #     f"--cnv-target-bed {reference.dragen_bed} "
+                #     f"--cnv-normals-list {reference.cnv_pon} "
+                #     f"1>>{analysis}/Sample_{sample}/{sample}_dragen.log 2>>{analysis}/Sample_{sample}/{sample}_dragen.err "
+                # )
+            # WGS for hg38
+            elif config.pipeline in ("2", "4", "8") and config.ref == "hg38":
+                command += (
+                    f"--enable-cnv true "                
+                    f"--cnv-population-b-allele-vcf {reference.popvcf} "
+                    f"--qc-somatic-contam-vcf {reference.sample_cross_contamination} "
+                    f"--vc-enable-germline-tagging true "
+                    f"--vc-systematic-noise {reference.systematic_noise} "
+                    f"--enable-variant-annotation true "
+                    f"--variant-annotation-data {reference.nirvana} "
+                    f"--variant-annotation-assembly GRCh38 "
+                    f"--panel-of-normals {reference.pon} "
+                    f"--cosmic {reference.cosmic} "
+                    f"--sv-systematic-noise {reference.systematic_noise_sv}"
+                )
+            # WGS for mm10 or dog
+            elif config.pipeline in ("2", "4", "8") and config.ref != "hg38":
+                command += (
+                    f"--enable-cnv true "
+                    f"--cnv-population-b-allele-vcf {reference.popvcf} "
+                    f"--vc-skip-germline-tagging true "
+                    f"--vc-systematic-noise NONE "
+                    f"--vc-enable-unequal-ntd-errors false "
+                )
+
+            countSample = str(count)
+            if os.path.isfile(f"Sample_{sample}/{sample}.vc_metrics.csv"):# and os.path.isfile(f"Sample_{sample}/{sample}.cnv_metrics.csv"):
+                shell(f'echo "{sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+            else:
+                shell(f'echo "Running dragen for sample {sample}: {countSample} out of {numSamples} samples..." >> dragen_tracking.log')
+                shell(f'echo "{command}" > Sample_{sample}/{sample}_somatic_command.txt')
+                shell(f'{command} && echo "dragen_tumor_only of {sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+
+            # if os.path.isfile(f"Sample_{sample}/{sample}.vc_metrics.csv") and os.path.isfile(f"Sample_{sample}/{sample}.cnv_metrics.csv"):
+            #     shell(f'echo "{sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+            # else:
+            #     shell(f'echo "Running dragen for sample {sample}: {countSample} out of {numSamples} samples..." >> dragen_tracking.log')
+            #     shell(f'echo "{command}" > Sample_{sample}/{sample}_tumor_command.txt')
+            #     if command2.endswith("dragen "):
+            #         shell(f'{command} && echo "dragen_tumor_only of {sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+            #     else:
+            #         shell(f'echo "{command2}" >> Sample_{sample}/{sample}_tumor_command.txt')
+            #         shell(f'{command} && {command2} && echo "dragen_tumor_only of {sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+
+rule dragen_germ:
+    input: rules.dragen_somatic.output, rules.dragen_tumor_only.output, "fastq_list.csv"
+    output: expand("Sample_{sample}/{sample}_complete.txt", sample=normalOnly)
+    run:
+        import sys
+        count = 0
+        numSamples = str(len(normalOnly))
+        for sample in normalOnly:
+            count += 1
+            
+            command = select_dragen_version(config.version)
+
+            command += (
+                f"-f -r {reference.ref1} "
+                f"--intermediate-results-dir {config.staging} "
+                f"--output-directory {analysis}/Sample_{sample} "
+                f"--fastq-list-sample-id {sample} "
+                f"--fastq-list {analysis}/fastq_list.csv "
+                f"--read-trimmers polyg,adapter,fixed-len "
+                f"--trim-adapter-read1 {program.dragenAdapterR1} "
+                f"--trim-adapter-read2 {program.dragenAdapterR2} "
+                f"--trim-r1-5prime 10 --trim-r1-3prime 10 --trim-r2-5prime 10 --trim-r2-3prime 10 "
+                f"--soft-read-trimmers none " 
+                f"--methylation-conversion illumina --methylation-generate-cytosine-report true --methylation-compress-cx-report true "
+                f"--mbias-report-include-overlaps false "
+                f"--enable-duplicate-marking true "
+                f"--enable-variant-caller true "
+                f"--output-file-prefix {sample} "
+                f"--enable-map-align-output true "
+                f"--enable-bam-indexing true "
+                f"--vc-emit-ref-confidence GVCF "
+                f"--enable-sv true "
+                f"--enable-cnv true "
+                f"--cnv-enable-tracks true "
+                f"--enable-watchdog false "                
+                f"1>{analysis}/Sample_{sample}/{sample}_dragen.log 2>{analysis}/Sample_{sample}/{sample}_dragen.err " 
+	        )
+            # WES for all genomes
+            if config.pipeline == "1" or config.pipeline == "3":
+                command += (
+                    f"--vc-target-bed {reference.dragen_bed} "
+                    f"--cnv-target-bed {reference.dragen_bed} "
+                    f"--sv-exome true"
+                )                
+            # WGS for hg38
+            if config.pipeline in ("2", "4", "8") and config.ref == "hg38":
+                command += (
+                    f"--vc-ml-enable-recalibration true "
+                    f"--cnv-enable-self-normalization true "
+                    f"--enable-variant-annotation true "
+                    f"--variant-annotation-data {reference.nirvana} "
+                    f"--variant-annotation-assembly GRCh38 "
+                    f"--repeat-genotype-enable true "
+                    f"--repeat-genotype-use-catalog expanded "
+                    f"--enable-targeted true "
+                )
+              
+            countSample = str(count)
+            if os.path.isfile(f"Sample_{sample}/{sample}.vc_metrics.csv"):
+                shell(f'echo "{sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+            else:
+                shell(f'echo "Running dragen for sample {sample}: {countSample} out of {numSamples} samples..." >> dragen_tracking.log')
+                shell(f'echo "{command}" > Sample_{sample}/{sample}_germ_command.txt')
+                shell(f'{command} && echo "dragen_germ of {sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+
+rule dragen_pair_germ:
+    input: expand("Sample_{sample}/{sample}_chgnm_complete.txt", sample=set(normalSamples) - set(normalOnly)), 
+           rules.dragen_somatic.output, rules.dragen_tumor_only.output, rules.dragen_germ.output
+    output: expand("Sample_{sample}/{sample}_complete.txt", sample=set(normalSamples) - set(normalOnly))
+    run:
+        import sys
+        count = 0
+        numSamples = str(len(set(normalSamples) - set(normalOnly)))
+        for sample in set(normalSamples) - set(normalOnly):
+            count += 1
+            
+            command = select_dragen_version(config.version)
+
+            command += (
+                f"-f -r {reference.ref1} "
+                f"--intermediate-results-dir {config.staging} "
+                f"--output-directory {analysis}/Sample_{sample} "
+                f"--bam-input {analysis}/Sample_{sample}/{sample}.bam "
+                f"--methylation-conversion illumina --methylation-generate-cytosine-report false "
+                f"--enable-variant-caller true "
+                f"--output-file-prefix {sample} "
+                f"--enable-map-align false "
+                f"--vc-emit-ref-confidence GVCF "
+                f"--enable-sv true "
+                f"--enable-cnv true "
+                f"--cnv-enable-tracks true "
+		        f"--enable-watchdog false "
+		        f"1>{analysis}/Sample_{sample}/{sample}_dragen.log 2>{analysis}/Sample_{sample}/{sample}_dragen.err "  
+            )
+            
+            if config.pipeline == "1" or config.pipeline == "3":
+                command += (
+                    f"--vc-target-bed {reference.dragen_bed} "
+                    f"--cnv-target-bed {reference.dragen_bed} "
+                    f"--sv-exome true "
+                )                
+
+            if config.pipeline in ("2", "4", "8") and config.ref == "hg38":
+                command += (
+                    f"--vc-ml-enable-recalibration true "
+                    f"--enable-variant-annotation true "
+                    f"--cnv-enable-self-normalization true "
+                    f"--variant-annotation-data {reference.nirvana} "
+                    f"--variant-annotation-assembly GRCh38 "
+                    f"--repeat-genotype-enable true "
+                    f"--repeat-genotype-use-catalog expanded "
+                    f"--enable-targeted true "
+                )
+            
+            countSample = str(count)
+            if os.path.isfile(f"Sample_{sample}/{sample}.vc_metrics.csv"):
+                shell(f'echo "{sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+            else:
+                shell(f'echo "Running dragen for sample {sample}: {countSample} out of {numSamples} samples..." >> dragen_tracking.log')
+                shell(f'echo "{command}" > Sample_{sample}/{sample}_pairgerm_command.txt')
+                shell(f'{command} && echo "dragen_pair_germ of {sample} is complete" > Sample_{sample}/{sample}_complete.txt')
+
+rule dragen_joint:
+    input: expand("Sample_{sample}/{sample}_complete.txt", sample=normalSamples)
+    output: "joint.hard-filtered.vcf.gz"
+    run:
+        listout_path = os.path.join(analysis, "list.txt")
+        with open(listout_path, 'w') as listout:
+            for sample in samples:
+                fullpath = os.path.join(analysis, f"Sample_{sample}/{sample}.hard-filtered.gvcf.gz")
+                if os.path.isfile(fullpath):
+                    listout.write(fullpath + "\n")
+        
+        hard_filter = (
+            "DRAGENSnpHardQUAL:all: QUAL < 10.4139; "
+            "DRAGENIndelHardQUAL:all: QUAL <7.83; "
+            "LowDepth:all: DP < 1"
+        )
+
+        command = select_dragen_version(config.version)
+
+        command += (
+            f"-r {reference.ref1} "
+            f"--output-directory {analysis} "
+            f"--intermediate-results-dir {config.staging} "
+            f"--output-file-prefix joint "
+            f"--enable-joint-genotyping true "
+            f"--variant-list {listout_path} "
+            f"--vc-hard-filter='{hard_filter}' "
+            f"1>{analysis}/joint_dragen.log 2>{analysis}/joint_dragen.err"        
+        )
+        
+        shell(f'echo "Running dragen for joint genotyping..." >> dragen_tracking.log')
+        shell(f'{command}')
+
+rule vep:
+    input: "{folder}/{sample}_complete.txt"
+    output: "{folder}/{sample}_vep_complete.txt"
+    params: folder = "{folder}", sample = "{sample}"
+    shell: '{program.vep} --species {reference.vep_species} --assembly {reference.vep_assembly} --fasta {reference.vep_fasta} --vcf -i {params.folder}/{params.sample}.hard-filtered.vcf.gz -o {params.folder}/{params.sample}.hard-filtered.vep.vcf 1>{params.folder}/{params.sample}_vep.log 2>{params.folder}/{params.sample}_vep.err; echo "vep of {params.sample} is complete" >> {output}'
+
+rule vep_joint:
+    input: "joint.hard-filtered.vcf.gz"
+    output: "joint.hard-filtered.vep.vcf"
+    shell: "{program.vep} --species {reference.vep_species} --assembly {reference.vep_assembly} --fasta {reference.vep_fasta} --vcf -i {input} -o joint.hard-filtered.vep.vcf"
+
+rule bcftools:
+    input: snv="{folder}/{sample}_complete.txt"
+    output: "{folder}/{sample}_bcftools_complete.txt"
+    params: folder = "{folder}", sample = "{sample}"
+    shell: '{program.bcftools} view -f PASS -o {params.folder}/{params.sample}.hard-filtered.pass.vcf {params.folder}/{params.sample}.hard-filtered.vcf.gz 1>{params.folder}/{params.sample}_bcftools.log 2>{params.folder}/{params.sample}_bcftools.err; echo "bcftools of {params.folder} is complete" >> {output}'
+
+# rule cnv_view:
+#     input: snv="{folder}/{sample}_complete.txt"
+#     output: "{folder}/{sample}_cnvview_complete.txt"
+#     params: folder = "{folder}", sample = "{sample}"
+#     shell: '{program.dragen_cnv_view} -f {params.folder} -i {params.sample} -r {config.ref} 1>{params.folder}/{params.sample}_cnvview.log 2>{params.folder}/{params.sample}_cnvview.err; echo "cnv_view of {params.folder} is complete" >> {output}'
+
+rule bcftools_joint:
+    input: "joint.hard-filtered.vcf.gz"
+    output: "joint.hard-filtered.pass.vcf"
+    shell: '{program.bcftools} view -f PASS -o {output} {input} 1>joint_bcftools.log 2>joint_bcftools.err'
+
+rule bcftools_germ_sv:
+    input: sv = "Sample_{sample}/{sample}_sv_complete.txt"
+    output: "Sample_{sample}/{sample}_bcftools_germ_sv_complete.txt"
+    params: folder = "Sample_{sample}", sample = "{sample}"
+    shell: '{program.bcftools} view -f PASS -o {params.folder}/{params.sample}.pass.sv.vcf {params.folder}/{params.sample}.sv.vcf.gz 1>>{params.folder}/{params.sample}_bcftools.log 2>>{params.folder}/{params.sample}_bcftools.err; echo "bcftools of {params.folder} is complete" >> {output}'
+
+#Create the flag for vcf2maf depending on the reference
+def vcf2maf_ref(wildcards):
+    if config.ref == "hg38":
+        return '--ncbi-build GRCh38'
+    elif config.ref == "mm10":
+        return '--species mus_musculus --ncbi-build GRCm38'
+    else:
+        return ''
+
+rule vcf2maf_pair:
+    input: "Pair_{pair}/{tsample}_vs_{nsample}_vep_complete.txt"
+    output: "Pair_{pair}/{tsample}_vs_{nsample}_vcf2maf_complete.txt"
+    params: pair = "{pair}", ref_flag = vcf2maf_ref, tsample = "{tsample}", nsample = "{nsample}"
+    shell: 'module load samtools; module load htslib; perl {program.vcf2maf} --input-vcf Pair_{params.pair}/{params.pair}.hard-filtered.vep.vcf --output-maf Pair_{params.pair}/{params.pair}.hard-filtered.vep.maf --ref-fasta {reference.fasta} --tumor-id {params.tsample} --vcf-tumor-id {params.tsample} --normal-id {params.nsample} --vcf-normal-id {params.nsample} --filter-vcf "" --inhibit-vep {params.ref_flag} 1>Pair_{params.pair}/{params.pair}_vcf2maf.log 2>Pair_{params.pair}/{params.pair}_vcf2maf.err && echo "vcf2maf of {params.pair} is complete" >> {output}'
+
+rule vcf2maf_sample:
+    input: "Sample_{sample}/{sample}_vep_complete.txt"
+    output: "Sample_{sample}/{sample}_vcf2maf_complete.txt"
+    params: sample = "{sample}", ref_flag = vcf2maf_ref
+    shell: 'module load samtools; module load htslib; perl {program.vcf2maf} --input-vcf Sample_{params.sample}/{params.sample}.hard-filtered.vep.vcf --output-maf Sample_{params.sample}/{params.sample}.hard-filtered.vep.maf --ref-fasta {reference.fasta} --tumor-id {params.sample} --vcf-tumor-id {params.sample} --filter-vcf "" --inhibit-vep {params.ref_flag} 1>Sample_{params.sample}/{params.sample}_vcf2maf.log 2>Sample_{params.sample}/{params.sample}_vcf2maf.err && echo "vcf2maf of {params.sample} is complete" >> {output}'
+
+# Only include the joint rule if there are normalOnly samples
+if len(normalOnly) > 0:
+    ruleorder: vcf2maf_joint_single > vcf2maf_sample
+    rule vcf2maf_joint_single:
+        input: "joint.hard-filtered.vep.vcf"
+        output: "Sample_{sample}/{sample}_vcf2maf_complete.txt"
+        params: ref_flag = vcf2maf_ref, sample = "{sample}"
+        shell: 'module load samtools; module load htslib; perl {program.vcf2maf} --input-vcf joint.hard-filtered.vep.vcf --output-maf Sample_{params.sample}/{params.sample}.hard-filtered.vep.maf --ref-fasta {reference.fasta} --tumor-id {params.sample} --vcf-tumor-id {params.sample} --filter-vcf "" --inhibit-vep {params.ref_flag} 1>Sample_{params.sample}/{params.sample}_vcf2maf.log 2>Sample_{params.sample}/{params.sample}_vcf2maf.err && echo "vcf2maf of {params.sample} is complete" >> {output}'
+
+rule gzip_vep_vcf:
+    input: "{folder}/{sample}_vcf2maf_complete.txt"
+    output:  "{folder}/{sample}_gzip_vep_vcf_complete.txt"
+    params: folder = "{folder}", sample = "{sample}"
+    shell: 'module load htslib; bgzip -f {params.folder}/{params.sample}.hard-filtered.vep.vcf && tabix -p vcf {params.folder}/{params.sample}.hard-filtered.vep.vcf.gz && echo "gzip of vep vcf file for {params.sample} is complete" >> {output}'
+
+rule gzip_vep_vcf_joint:
+    input: expand("Sample_{sample}/{sample}_vcf2maf_complete.txt", sample=normalOnly), joint = "joint.hard-filtered.vep.vcf"
+    output:  "joint_gzip_vep_vcf_complete.txt"
+    shell: 'module load htslib; bgzip -f {input.joint} && tabix -p vcf {input.joint}.gz && echo "gzip of vep vcf file for {input.joint} is complete" >> {output}'
+
+#Getting the input files for combining the maf depending on which type of analysis is being combined
+def combine_maf_input(wildcards):
+    if wildcards.pipeline == "somatic":
+        return(expand("Pair_{pair}/{pair}_gzip_vep_vcf_complete.txt", pair=contrastPairs))
+    elif wildcards.pipeline == "tumor-only":
+        return(expand("Sample_{sample}/{sample}_gzip_vep_vcf_complete.txt", sample=tumorOnly))
+    elif wildcards.pipeline == "germline":
+        return("joint_gzip_vep_vcf_complete.txt")
+
+#Getting the samples for combining the maf depending on which type of analysis is being combined
+def combine_maf_samples(wildcards):
+    if wildcards.pipeline == "somatic":
+        return(contrastPairs)
+    elif wildcards.pipeline == "tumor-only":
+        return(tumorOnly)
+    elif wildcards.pipeline == "germline":
+        return(normalOnly)
+
+rule combine_maf:
+    input: combine_maf_input
+    output: "combine_maf_{pipeline}_complete.txt"
+    params: samples = combine_maf_samples, pipeline = "{pipeline}"
+    run:
+        import os, re, sys
+        inputFiles = []
+        if params.pipeline == "somatic":
+            for pair in params.samples:
+                inputFiles.append(f'Pair_{pair}/{pair}.hard-filtered.vep.maf')
+        else:
+            for sample in params.samples:
+                inputFiles.append(f'Sample_{sample}/{sample}.hard-filtered.vep.maf')
+        header = ""
+        symbolIndex = 0
+        sys.stdout.write(inputFiles[0]+"\n")
+        with open(inputFiles[0], "r") as IN:
+            version = IN.readline()
+            header = IN.readline()
+            columns = header[0:-1].split("\t")
+            symbolIndex = columns.index("SYMBOL")
+
+        blackListGenes = reference.blackListGenesMaf.split(",")
+        blackListGenesDict = dict((y,x) for (x,y) in enumerate(blackListGenes))
+        with open(f"{params.pipeline}_combined.maf", "w") as COMBINED, open(f"{params.pipeline}_blackListGenesCombined.maf", "w") as BLACK, open(f"{params.pipeline}_blackListGenesRemovedCombined.maf", "w") as REMOVED:
+            COMBINED.write(version)
+            COMBINED.write(header)
+            BLACK.write(version)
+            BLACK.write(header)
+            REMOVED.write(version)
+            REMOVED.write(header)
+            for mafFile in inputFiles:
+                shell(r'''echo "Running combine_maf of {mafFile}..." >> {output}''')
+                with open(mafFile, "r") as IN:
+                    version = IN.readline()
+                    header = IN.readline()
+                    for line in IN:
+                        COMBINED.write(line)
+                        columns = line[0:-1].split("\t")
+                        try:
+                            index = blackListGenesDict[columns[symbolIndex]]
+                            BLACK.write(line)
+                        except KeyError:
+                            REMOVED.write(line)
+        shell(r'''gzip {params.pipeline}_combined.maf; gzip {params.pipeline}_blackListGenesCombined.maf; gzip {params.pipeline}_blackListGenesRemovedCombined.maf; echo "Running combine_maf complete..." >> {output}''')
+
+#Getting the input files for cravat depending on the analysis
+def cravat_input(wildcards):
+    if wildcards.pipeline == "somatic":
+        return(expand("Pair_{pair}/{pair}_bcftools_complete.txt", pair=contrastPairs))
+    elif wildcards.pipeline == "tumor-only":
+        return(expand("Sample_{tsample}/{tsample}_bcftools_complete.txt", tsample=tumorOnly))
+    elif wildcards.pipeline == "germline":
+        return('joint.hard-filtered.vcf.gz')
+
+#Get the input files for cravat
+def cravat_inputvcf(wildcards):
+    if wildcards.pipeline == "somatic":
+        return(' '.join([f'Pair_{i}/{i}.hard-filtered.vcf.gz' for i in contrastPairs]))
+    elif wildcards.pipeline == "tumor-only":
+        return(' '.join([f'Sample_{i}/{i}.hard-filtered.vcf.gz' for i in tumorOnly]))
+    elif wildcards.pipeline == "germline":
+        return('joint.hard-filtered.vcf.gz')
+
+#Cravat only runs for hg38 or hg19
+if config.ref == "hg38" or config.ref == "hg19":
+    rule cravat:
+        input: cravat_input
+        output: "cravat_{pipeline}_complete.txt"
+        params: prefix = "{pipeline}_cravat", inputVCF = cravat_inputvcf, config = clusterConfig["cravat"]["threads"]
+        shell: 'echo "Running cravat {params.inputVCF}..." >> cravat_status.txt && {program.cravat} {params.inputVCF} --md /mnt/ccrsf-ifx/Software/tools/open-cravat -n {project_name}_{currentFlowcell}_{params.prefix} -d {params.prefix} -t text excel -l {config.ref} --mp {params.config} -a {program.cravatAnnotators} 1>{params.prefix}.log 2>{params.prefix}.err && echo "cravat is complete" >> {output}'
+else:
+    rule cravat:
+        input: expand("Pair_{pair}/{pair}_bcftools_complete.txt", pair=contrastPairs), expand("Sample_{tsample}/{tsample}_bcftools_complete.txt", tsample=tumorOnly)
+        output: "cravat_complete.txt"
+        shell: 'echo "No cravat running..." >> {output}'
+
+#Create the input for chgnm depending on if it is tumor or paired sample
+def chgnm_input(wildcards):
+    if wildcards.sample in sample2firstPair:
+        return("Pair_" + sample2firstPair[wildcards.sample] + "/" + sample2firstPair[wildcards.sample] + "_complete.txt")
+    else:
+        return("Sample_" + wildcards.sample + "/" + wildcards.sample + "_complete.txt")
+
+#Get the change name output file depending on if it is a pair or tumor-only sample
+def chgnm_param(wildcards):
+    if wildcards.sample not in sample2firstPair:
+        return("Sample_" + wildcards.sample + "/" + wildcards.sample + "_tumor.bam")
+    index = sample2firstPair[wildcards.sample].split('_vs_').index(wildcards.sample)
+    if index == 0:
+        return("Pair_" + sample2firstPair[wildcards.sample] + "/" + sample2firstPair[wildcards.sample] + "_tumor.bam")
+    elif index == 1:
+        return("Pair_" + sample2firstPair[wildcards.sample] + "/" + sample2firstPair[wildcards.sample] + ".bam")
+
+#Get the input file (chgnm or dragen) that is expected depending on the sample
+def chgnm_check(wildcards):
+    if wildcards.sample in normalOnly:
+        return(f"Sample_{wildcards.sample}/{wildcards.sample}_complete.txt")
+    else:
+        return(f"Sample_{wildcards.sample}/{wildcards.sample}_chgnm_complete.txt")
+
+rule chgnm:
+    input: chgnm_input
+    output: "Sample_{sample}/{sample}_chgnm_complete.txt"
+    params: batch = "-l nodes=1:ppn=4,mem=8g", drgn_bam = chgnm_param, new_bam = "Sample_{sample}/{sample}.bam"
+    shell: 'ln {params.drgn_bam} {params.new_bam} && ln {params.drgn_bam}.bai {params.new_bam}.bai && ln {params.drgn_bam}.md5sum {params.new_bam}.md5sum && echo "chgnm of {params.drgn_bam} is complete" >> {output}'
+
+#Determines when the vcf file while be gzipped depending on the reference species
+def gzip_pass_snv_vcf_input(wildcards):
+    output = list()
+    output.append(f"{wildcards.filename}_bcftools_complete.txt")
+    #output.append(f"{wildcards.filename}_cnvview_complete.txt")   
+    if "Pair" in wildcards.filename:
+        if config.ref == "hg38" or config.ref == "hg19":
+            output.append("cravat_somatic_complete.txt")
+    elif os.path.basename(wildcards.filename) in tumorOnly:
+        if config.ref == "hg38" or config.ref == "hg19":
+            output.append("cravat_tumor-only_complete.txt")
+    elif wildcards.filename == 'joint':
+        if config.ref == "hg38":
+            output.append("cravat_germline_complete.txt")
+    return(output)
+
+#Determines when the vcf file while be gzipped depending on the reference species
+def gzip_pass_sv_vcf_input(wildcards):
+    output = list()
+    output.append(f"{wildcards.folder}/{wildcards.sample}_bcftools_complete.txt")
+    if "Pair" in wildcards.folder:
+        if config.ref == "hg38" or config.ref == "hg19":
+            output.append(f"{wildcards.folder}/{wildcards.sample}_hmftools_purple_complete.txt")
+    elif os.path.basename(wildcards.sample) in tumorOnly:
+        if config.ref == "hg38" or config.ref == "hg19":
+            output.append(f"{wildcards.folder}/{wildcards.sample}_hmftools_purple_complete.txt")
+    return(output)
+
+rule gzip_pass_snv_vcf:
+    input: gzip_pass_snv_vcf_input
+    output: "{filename}_gzip_pass_snv_vcf_complete.txt"
+    params: filename = "{filename}"
+    shell: 'module load htslib; bgzip -f {params.filename}.hard-filtered.pass.vcf && echo "gzip of pass snv vcf files for {params.filename} is complete" >> {output}'
+
+rule gzip_pass_sv_vcf:
+    input: gzip_pass_sv_vcf_input
+    output: "{folder}/{sample}_gzip_pass_sv_vcf_complete.txt"
+    params: folder = "{folder}", sample = "{sample}"
+    shell: 'module load htslib; bgzip -f {params.folder}/{params.sample}.pass.sv.vcf && echo "gzip of pass sv vcf files for {params.sample} is complete" >> {output}'
+
+rule gzip_pass_snv_vcf_joint:
+    input: "joint.hard-filtered.pass.vcf"
+    output: "joint.hard-filtered.pass.vcf.gz"
+    shell: "module load htslib; bgzip -f {input}"
+
+rule bbtools:
+    input: chgnm_check
+    output: "Sample_{sample}/{sample}_5million.bam"
+    threads:8
+    params: sample = "{sample}", config = clusterConfig["bbtools"]["mem"]
+    shell: '{program.bbtools} -Xmx{params.config} in=Sample_{params.sample}/{params.sample}.bam out={output} samplereads=5000000 ref={reference.bbtool_fa} 2>Sample_{params.sample}/{params.sample}_bbtools.log && echo "bbtools of {params.sample} is complete" >> Sample_{params.sample}/{params.sample}_bbtools_complete.txt'
+
+rule split_reads:
+    input: "Sample_{sample}/{sample}_5million.bam"
+    output: f1 = temp("Sample_{sample}/{sample}_R1_5million.fastq"), f2 = temp("Sample_{sample}/{sample}_R2_5million.fastq")
+    log: "Sample_{sample}/{sample}_splitreads.log"
+    shell: "set -o pipefail; /mnt/nasapps/production/samtools/1.22.1/bin/samtools collate -u -O {input} 2>{log} | /mnt/nasapps/production/samtools/1.22.1/bin/samtools fastq -n -1 {output.f1} -2 {output.f2} -0 /dev/null -s /dev/null - 2>>{log}"
+
+rule fastqc_raw:
+    input:
+        "fastq_list.csv"
+    output:
+        forward="QC/Sample_{sample}/{sample}_raw_R1_fastqc.html",
+        reverse="QC/Sample_{sample}/{sample}_raw_R2_fastqc.html"
+    log:
+        logname="QC/Sample_{sample}/{sample}_run_fastqc_raw.err"
+    params:
+        config=clusterConfig["fastqc"]["threads"]
+    run:
+        fastq_list = pd.read_csv(input[0])
+        sample = wildcards.sample
+        sample_rows = fastq_list[fastq_list["RGSM"] == sample]
+        r1_files = " ".join(sample_rows["Read1File"].tolist())
+        r2_files = " ".join(sample_rows["Read2File"].tolist())
+        raw_r1 = f"QC/Sample_{sample}/{sample}_raw_R1.fastq.gz"
+        raw_r2 = f"QC/Sample_{sample}/{sample}_raw_R2.fastq.gz"
+        os.makedirs(os.path.dirname(raw_r1), exist_ok=True)
+        
+        shell("""
+        cat {r1_files} > {raw_r1}
+        cat {r2_files} > {raw_r2}
+        module load fastqc
+        fastqc -o QC/Sample_{sample} --noextract -k 5 -t {params.config} -f fastq {raw_r1} {raw_r2} 2>{log.logname}
+        """)
+
+
+rule fastqscreen:
+    input: R1 = "Sample_{sample}/{sample}_R1_5million.fastq", R2 = "Sample_{sample}/{sample}_R2_5million.fastq"
+    output: one = "QC/Sample_{sample}/{sample}_R1_5million_screen.txt", two = "QC/Sample_{sample}/{sample}_R2_5million_screen.txt"
+    log: logname = "QC/Sample_{sample}/{sample}_fastq_screen.err"
+    params: prefix = "QC/Sample_{sample}"
+    shell: "{program.fastq_screen} --force --outdir {params.prefix} --threads {clusterConfig[fastqscreen][threads]} --subset 0 --nohits --conf {program.conf} --aligner bowtie2 {input.R1} {input.R2} 2>{log.logname}"
+
+rule kraken:
+    input: R1 = "Sample_{sample}/{sample}_R1_5million.fastq", R2 = "Sample_{sample}/{sample}_R2_5million.fastq"
+    output: result = temp("QC/Sample_{sample}/{sample}.kraken"), krona = temp("QC/Sample_{sample}/{sample}.krona"), report = "QC/Sample_{sample}/{sample}.kraken.report.txt"
+    log: err = "QC/Sample_{sample}/{sample}_kraken.err"
+    params: prefix = "QC/Sample_{sample}/{sample}.kraken"
+    shell: "{program.kraken2} --threads {clusterConfig[kraken][threads]} --db {program.kraken2db} --output {output.result} --report {output.report} --paired {input.R1} {input.R2} 2> {log.err} && cut -f2,3 {output.result} > {output.krona}"
+
+rule krona:
+    input: "QC/Sample_{sample}/{sample}.krona"
+    output: out = "QC/Sample_{sample}/{sample}.krona.html"
+    shell: "{program.krona} {input} -c -o {output.out}"
+
+rule ancestry:
+    input: chgnm_check
+    output: "Sample_{sample}/{sample}_ancestry_complete.txt"
+    params: config = clusterConfig["ancestry"]["threads"].split('cpus-per-task=')[-1], sample = "{sample}"
+    shell: '{verifybamid_bin} --BamFile Sample_{params.sample}/{params.sample}.bam --Reference {reference.fasta} --SVDPrefix {reference.ancestry_marker_prefix} --Output QC/Sample_{params.sample}/{params.sample} --NumThread {params.config} {verifybamid_mode} && echo "ancestry of {params.sample} is complete" >> {output}'
+
+rule combine_ancestry:
+    input: expand("Sample_{sample}/{sample}_ancestry_complete.txt", sample=samples)
+    output: "combine_ancestry_complete.txt"
+    run:
+        import os, re, sys
+        OUT = open("ancestry.txt", "w")
+        for sampleName in samples:
+            if os.path.isfile(f'QC/Sample_{sampleName}/{sampleName}.Ancestry'):
+                with open(f'QC/Sample_{sampleName}/{sampleName}.Ancestry', 'r') as file:
+                    header = file.readline()
+                    OUT.write(f'{sampleName}')
+                    for line in file:
+                        columns = line[:-1].split("\t")
+                        OUT.write(f'\t{columns[2]}')
+                    OUT.write(f'\t0\t0\tUserSample\t1\n')
+        OUT.close()
+        rscript = f'rmarkdown::render(input=\'{program.ancestry_rmd}\', output_file=\'{analysis}/{project_name}_{currentFlowcell}_ancestry.html\')'
+        command = f'{program.ancestry_rlibs} -e "{rscript}" --args {reference.ancestry_rmd} {analysis}/ancestry.txt'
+        shell(f'{command} 1> combine_ancestry.log 2> combine_ancestry.err && echo "combine_ancestry is complete" >> {output}')
+
+rule somalier_extract:
+    input: chgnm_check
+    output: touch("somalier_extract/somalier_{sample}_complete.txt")
+    log: "somalier_extract/{sample}.log"
+    params: sample = "{sample}"
+    shell: "/mnt/nasapps/development/somalier/0.2.18/bin/somalier extract -d somalier_extract -f {reference.fasta} -s {reference.somalier} Sample_{params.sample}/{params.sample}.bam 1> {log}"
+
+#Create a group file to use as input if there are somatic pairs
+def somalier_group():
+    if len(contrastPairs) > 0:
+        normalTumor = dict()
+        for i in pair2sample.values():
+            tumor = normalTumor.get(i[1], [])
+            tumor.append(i[0])
+            normalTumor[i[1]] = tumor
+        os.makedirs('somalier', exist_ok=True)
+        with open("somalier/somalier_group.txt", 'w') as f:
+            f.write('\n'.join([','.join([i, ','.join(normalTumor[i])]) for i in normalTumor]))
+        return('-g somalier/somalier_group.txt')
+    else:
+        return('')
+
+rule somalier_join:
+    input: expand("somalier_extract/somalier_{sample}_complete.txt", sample=samples)
+    output: "somalier/somalier.infer.html"
+    params: group=somalier_group()
+    shell: "/mnt/nasapps/development/somalier/0.2.18/bin/somalier relate -o somalier/somalier.infer {params.group} somalier_extract/*.somalier"
+
+#Runs multiqc after somalier is run if it is a human reference
+def multiqc_conditional():
+    output = []
+    if config.ref == "hg38" or config.ref == "hg19":
+        output.append("somalier/somalier.infer.html")
+        #output += species_input_purple()
+    return(output)
+
+rule multiqc:
+    input: expand("QC/Sample_{sample}/{sample}_raw_R1_fastqc.html", sample=samples), expand("Sample_{sample}/{sample}_5million.bam", sample=samples), expand("QC/Sample_{sample}/{sample}_R1_5million_screen.txt", sample=samples), multiqc_conditional()
+    output: project_name + "_" + currentFlowcell + "_multiqc.html"
+    shell: "{program.multiqc} -f -c {program.multiqc_conf} -e kraken -e snippy --exclude conpair --exclude damageprofiler --ignore '*sequenza*' --ignore '*sigprofiler*' --ignore '*SigProfiler*' --ignore '*damage*' --ignore '*Damage*' --ignore '*conpair*' --ignore '*_estimate.txt' --ignore '*DNA_Damage_Estimate*' --ignore '*multiqc*data*' --ignore '*multiqc*.html' --ignore '*audit*' --ignore '*downsample*' --ignore '*production_5base_update*' --ignore '*multiqc_rerun*' --ignore-samples joint.hard-filtered --ignore-samples joint -n {output} ./"
+
+rule multiqc_kraken:
+    input: expand("QC/Sample_{sample}/{sample}_raw_R1_fastqc.html", sample=samples), expand("Sample_{sample}/{sample}_5million.bam", sample=samples), expand("QC/Sample_{sample}/{sample}_R1_5million_screen.txt", sample=samples), expand("QC/Sample_{sample}/{sample}.kraken.report.txt", sample=samples), multiqc_conditional()
+    output: project_name + "_" + currentFlowcell + "_multiqc_kraken.html"
+    shell: "{program.multiqc} -f -c {program.multiqc_conf} -e snippy --exclude conpair --exclude damageprofiler --ignore '*sequenza*' --ignore '*sigprofiler*' --ignore '*SigProfiler*' --ignore '*damage*' --ignore '*Damage*' --ignore '*conpair*' --ignore '*_estimate.txt' --ignore '*DNA_Damage_Estimate*' --ignore '*multiqc*data*' --ignore '*multiqc*.html' --ignore '*audit*' --ignore '*downsample*' --ignore '*production_5base_update*' --ignore '*multiqc_rerun*' --ignore-samples joint.hard-filtered --ignore-samples joint -n {output} ./"
+
+rule report:
+    input: expand("Pair_{pair}/{pair}_complete.txt", pair=contrastPairs), expand("Sample_{sample}/{sample}_complete.txt", sample=tumorOnly)
+    output: report_result
+    shell: 'cd {one_up}; perl /mnt/ccrsf-ifx/Software/scripts/bin/run_GenerateAllReports.pl -flowcell {currentFlowcell} -p {pi_name}+{csas}+{date} -s 2 -u {currentUnalignedPath} -f {currentRunName} -r 1 -e 2 -m 1 -software Dragen'
+
+#Determines how to run the report depending on the pipeline, needs to be changed if run_snakemake wrapper flags are changed
+def dragen_report_pipe(wildcards):
+    if config.pipeline == "1" or config.pipeline == "3" or config.pipeline == "5":
+        return("exome")
+    else:
+        return("gdna")
+
+#Generates the dragen report after joint analysis is run if there are normal samples
+def dragen_report_joint():
+    if len(normalSamples) > 0:
+        return("joint.hard-filtered.vcf.gz")
+    else:
+        return([])
+
+rule dragen_report:
+    input: report_result, dragen_report_joint(), genome_specific_rules()
+    output: dreport, wreport
+    params: prefix = project_name + "_" + currentFlowcell + "_Metadata.txt", pipe = dragen_report_pipe, unalignedFolder = config.unaligned
+    shell: "cd {one_up}; {program.report_5base} -pipe {params.pipe} -m {params.prefix} -p {project_name} -uf {params.unalignedFolder} -o {dreport} && /mnt/ccrsf-ifx/Software/scripts/bin/run_wordreport_dragen.py -i {dreport} -r {currentRunName} -p {project_name}"
+
+rule dragen_usage:
+    input: dragen_report_joint()#, rules.dragen_sv.output, rules.dragen_sv_tumor_only.output, rules.dragen_sv_germ.output
+    output: dragenUsage
+    run:
+        import sys,os,glob
+        totalUsage = 0
+        for fileName in glob.glob('*/*usage.txt'):
+            with open(fileName) as IN:
+                for line in IN:
+                    totalUsage += int(line.split(" ")[1])
+        with open(f'{output}', 'w') as OUT:
+            OUT.write(f'{currentRunName},{project_name},{totalUsage}\n')
+
+rule meta2json:
+    input: combine_and_variant_analysis(), combine_maf_complete()
+    output: log = one_up + "/csafe_" + project_name + "_" + currentRunName + "_fastqFileList.log", err = one_up + "/csafe_" + project_name + "_" + currentRunName + "_fastqFileList.err"
+    run:
+        i = 0
+        metadata = one_up + "/" + project_name + "_" + currentFlowcell + "_Metadata.txt"
+        shell(f'cd {one_up}; {program.meta2json_5base} -m {metadata} -af {project_name} -r {currentRunName} -c {analysis}/contrast.csv --skipDME -bn dm_register_directory_analysisFileList.sh')
+        for unalignedPath in unalignedPaths:
+            run_name = run_names[i]
+            unalignedFolder = "/" + "/".join(unalignedPath.split("/")[1:len(unalignedPath.split("/")) - 1])
+            shell(f'cd {one_up}; /mnt/ccrsf-ifx/Software/scripts/bin/run_meta2json_dragen.py -m {metadata} -r {run_name} -uf {unalignedFolder} --skipDME -bn dm_register_directory_fastqFileList_{run_name}.sh')
+            i += 1
+
+rule copy:
+    input: dreport, wreport, project_name + "_" + currentFlowcell + "_multiqc.html", project_name + "_" + currentFlowcell + "_multiqc_kraken.html", dragenUsage, currentXmlRunParametersPath, currentXmlRunInfoPath
+    output: copy_result
+    run:
+        shell(f'mkdir -p {copydir}/{currentRunName}/{project_name}; cp -v {project_name}*html {copydir}/{currentRunName}/{project_name} >> {output}; cd {one_up}; cp -v {input[1]} {copydir}/{currentRunName}/{project_name} >> {output}; cp -v {os.path.splitext(input[1])[0]}_email.docx {copydir}/{currentRunName}/{project_name} >> {output}; cp -v {input[0]} {copydir}/{currentRunName}/{project_name} >> {output}; cp -v {input[2]} {copydir}/{currentRunName}/{project_name} >> {output}; cp -v {input[3]} {copydir}/{currentRunName}/{project_name} >> {output}; cp -v {input[4]} {copydir}/{currentRunName}/{project_name} >> {output}')
+        i = 0
+        for unalignedPath in unalignedPaths:
+            run_name = run_names[i]
+            unalignedFolder = "/" + "/".join(unalignedPath.split("/")[1:len(unalignedPath.split("/")) - 1])
+            shell(f'[ -e "{unalignedFolder}/Reports/html/{flowcells[i]}/all/all/all/laneBarcode.html" ] && cp -v {unalignedFolder}/Reports/html/{flowcells[i]}/all/all/all/laneBarcode.html {copydir}/{currentRunName}/{project_name}/laneBarcode_{flowcells[i]}.html >> {output} || echo "{unalignedFolder}/Reports/html/{flowcells[i]}/all/all/all/laneBarcode.html does not exist." >> {output}')
+            shell(f'[ -e "{xmlRunParametersPaths[i]}" ] && cp -v {xmlRunParametersPaths[i]} {copydir}/{currentRunName}/{project_name}/RunParameters_{flowcells[i]}.xml >> {output} || echo "{xmlRunParametersPaths[i]} does not exist." >> {output}')
+            shell(f'[ -e "{xmlRunInfoPaths[i]}" ] && cp -v {xmlRunInfoPaths[i] } {copydir}/{currentRunName}/{project_name}/RunInfo_{flowcells[i]}.xml >> {output} || echo "{xmlRunInfoPaths[i]} does not exist." >> {output}')
+            i += 1
+
+onsuccess:
+    success = "Yes"
+    al = analysis
+    shell(r'''python /mnt/ccrsf-ifx/Software/scripts/bin/sendmail.py {success} {al}; cp -v Snakefile {copydir}/{currentRunName}/{project_name} >> {copy_result}; cp -v snakemake.log {copydir}/{currentRunName}/{project_name} >> {copy_result}''')
+
+onerror:
+    success = "No"
+    al = analysis
+    shell(r'''python /mnt/ccrsf-ifx/Software/scripts/bin/sendmail.py {success} {al}; cp -v Snakefile {copydir}/{currentRunName}/{project_name} >> {copy_result}; cp -v snakemake.log {copydir}/{currentRunName}/{project_name} >> {copy_result}''')

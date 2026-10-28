@@ -1,0 +1,118 @@
+{
+  "capture_date": "2026-10-28",
+  "frce_read_identity": "ccrsfifx",
+  "files": [
+    {
+      "repository_path": "production/currentsnake/cluster.json",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/cluster.json",
+      "source_sha256": "0e577b8ea557f064bf38b19fc4b1c376251f6c41ad871741b210da7771228f13",
+      "published_sha256": "0e577b8ea557f064bf38b19fc4b1c376251f6c41ad871741b210da7771228f13",
+      "identical_to_source": true,
+      "source_mode": "0o664"
+    },
+    {
+      "repository_path": "production/currentsnake/submit_dragen_slurm.sh",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/submit_dragen_slurm.sh",
+      "source_sha256": "a6a1f65b13f09f30cdebbb0dbf8806d19504286b18fc9a0a431235eb61b32b40",
+      "published_sha256": "e30242c0f6fd3712f5c566fbe4655f1bc70f554f01b1734f636ee6e26c53a01a",
+      "identical_to_source": false,
+      "source_mode": "0o664"
+    },
+    {
+      "repository_path": "production/currentsnake/cluster_status.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/cluster_status.py",
+      "source_sha256": "c716a4349cb277a74855c104eaabc28dcfe172e962a294b1c48b40b89e623170",
+      "published_sha256": "c716a4349cb277a74855c104eaabc28dcfe172e962a294b1c48b40b89e623170",
+      "identical_to_source": true,
+      "source_mode": "0o777"
+    },
+    {
+      "repository_path": "production/currentsnake/runParametersImport",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/runParametersImport",
+      "source_sha256": "df7e540fe910ca1db477f0e54df9b786746ba2df93b13f8d308013ed2e50998d",
+      "published_sha256": "df7e540fe910ca1db477f0e54df9b786746ba2df93b13f8d308013ed2e50998d",
+      "identical_to_source": true,
+      "source_mode": "0o777"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/run_snakemake_dragen.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/run_snakemake_dragen.py",
+      "source_sha256": "88e44b3097dea969735fd7bed257cf5c7b43ef0c1b6ed8be4684db26c6fd579a",
+      "published_sha256": "311b50ad888d0a545a52845dbd573ded3aaf96c7fa244b477c9cedae8ce72b55",
+      "identical_to_source": false,
+      "source_mode": "0o775"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/README.md",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/README.md",
+      "source_sha256": "54f225a84c19c4b2facd1657e4a9229412d4eb791cdeed46359fb1df7efb090d",
+      "published_sha256": "b2c73b30effc175af9e0fccb0175edcae2a7ec573dcff554d79f9d939fe75a9e",
+      "identical_to_source": false,
+      "source_mode": "0o664"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/README_SETUP.md",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/README_SETUP.md",
+      "source_sha256": "f6728d12b482a58dc281ab16358e2eb59cac80338fe13eee1febef7c863f0ded",
+      "published_sha256": "f6728d12b482a58dc281ab16358e2eb59cac80338fe13eee1febef7c863f0ded",
+      "identical_to_source": true,
+      "source_mode": "0o664"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/Snakefile",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/Snakefile",
+      "source_sha256": "0c960d619509f76b7a7381dbc6d932a85a6b807c51a7c75d8d8e9dc7c42637e5",
+      "published_sha256": "0c960d619509f76b7a7381dbc6d932a85a6b807c51a7c75d8d8e9dc7c42637e5",
+      "identical_to_source": true,
+      "source_mode": "0o664"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/config.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/config.py",
+      "source_sha256": "ccf405a26aade0bcc6b476420d6bebba7b756a8110ee6ae6e035afb03cdeb3aa",
+      "published_sha256": "ccf405a26aade0bcc6b476420d6bebba7b756a8110ee6ae6e035afb03cdeb3aa",
+      "identical_to_source": true,
+      "source_mode": "0o664"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/reference.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/reference.py",
+      "source_sha256": "05ae1ded71fd5bfb38e2c5ff30a230022fb919de05dac79d225c3c7553b5713e",
+      "published_sha256": "05ae1ded71fd5bfb38e2c5ff30a230022fb919de05dac79d225c3c7553b5713e",
+      "identical_to_source": true,
+      "source_mode": "0o664"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/program.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/program.py",
+      "source_sha256": "233c8bfd6a0c0651c063bba121fcf0e789d4068acdda1e0e5cba32ef12ed5b52",
+      "published_sha256": "233c8bfd6a0c0651c063bba121fcf0e789d4068acdda1e0e5cba32ef12ed5b52",
+      "identical_to_source": true,
+      "source_mode": "0o664"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/setup_5base.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/setup_5base.py",
+      "source_sha256": "fc74a56345009b5937bb1e1b2c790c48a074103f5816e56b0d815969f8f6d7cf",
+      "published_sha256": "fc74a56345009b5937bb1e1b2c790c48a074103f5816e56b0d815969f8f6d7cf",
+      "identical_to_source": true,
+      "source_mode": "0o775"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/run_report_dragen_5base.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/run_report_dragen_5base.py",
+      "source_sha256": "5e27e12af2d2b17207b2ae4f160de0802348c49b0fbda5b2dafcdbb227423ee4",
+      "published_sha256": "5e27e12af2d2b17207b2ae4f160de0802348c49b0fbda5b2dafcdbb227423ee4",
+      "identical_to_source": true,
+      "source_mode": "0o775"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/run_meta2json_dragen_5base.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/run_meta2json_dragen_5base.py",
+      "source_sha256": "4a8a1076c98a7cff2ecf2d8844beaf443385d65a7075efdb814a3640738b92bb",
+      "published_sha256": "4a8a1076c98a7cff2ecf2d8844beaf443385d65a7075efdb814a3640738b92bb",
+      "identical_to_source": true,
+      "source_mode": "0o775"
+    }
+  ]
+}

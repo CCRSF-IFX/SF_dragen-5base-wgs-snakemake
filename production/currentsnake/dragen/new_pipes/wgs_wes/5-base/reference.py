@@ -1,0 +1,182 @@
+import config
+
+if config.ref != "hg38":
+    raise ValueError("5-base WGS supports only config.ref='hg38'")
+if config.version != "dragen-4.5.4":
+    raise ValueError("5-base WGS supports only config.version='dragen-4.5.4'")
+if config.pipeline not in ("2", "8"):
+    raise ValueError("5-base WGS supports only config.pipeline='2' or '8'")
+if config.paired != "2":
+    raise ValueError("5-base WGS supports only config.paired='2'")
+
+if config.ref == "mm10":
+    org = "MOUSE"
+    target_bed = "/mnt/ccrsf-ifx/RefGenomes/exome/mouse/S0276129_Regions_mm10.bed6"
+    library = "SureSelect_XT_Mouse_All_Exome"
+    bbtool_fa = "/mnt/ccrsf-ifx/Software/tools/BBMap/mm10.fdb.fa"
+    dragen_bed = "/mnt/ccrsf-ifx/RefGenomes/exome/mouse/S0276129_Regions_mm10.bed3"
+    fasta = "/mnt/ccrsf-ifx/Software/tools/BBMap/mm10.fdb.fa"
+    fai = "/mnt/ccrsf-ifx/Software/tools/BBMap/mm10.fdb.fa.fai"
+    fregs = ""
+    vep_species = "mus_musculus" 
+    vep_assembly = "GRCm38"
+    vep_fasta = "/mnt/ccrsf-ifx/RefGenomes/Variant_annotation/VEP/mus_musculus/98_GRCm38/mm10_vep.fa"
+    hmftools_amber_loci = ""
+    hmftools_gc_profile = ""
+    ancestry_marker_prefix = ""
+    ancestry_rmd = ""
+    blackListGenesMaf = "noBlackGenes"
+    cosmic=""
+    if hasattr(config, 'version'):
+        if "dragen-4.2" in config.version:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_v42/mm10_hash_v4.2_cnv_rna"
+            pon = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_PON_allStrains_compSet.vcf.gz"
+            dbsnp="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_allstrains_dbSNP142.vcf.gz"
+            popvcf = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_PON_allStrains_compSet.vcf.gz"
+            #cnv_pon="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_v42/ponfiles.txt"
+            if (config.pipeline == '5' or config.pipeline == '6'):
+                ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_v42/mm10HashTableMethylation"
+        elif "dragen-4.3" in config.version:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_v43/mm10_hash_v4.3_cnv_rna_methylation_v10"
+            pon = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_PON_allStrains_compSet.vcf.gz"
+            dbsnp="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_allstrains_dbSNP142.vcf.gz"
+            popvcf = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_PON_allStrains_compSet.vcf.gz"
+            #cnv_pon="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_v43/ponfiles.txt"
+        elif "dragen-4.4" in config.version:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_v44/mm10_hash_v4.4_cnv_rna_methylation"
+            pon = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_PON_allStrains_compSet.vcf.gz"
+            dbsnp="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_allstrains_dbSNP142.vcf.gz"
+            popvcf = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_PON_allStrains_compSet.vcf.gz"
+            #cnv_pon="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/mouse/mm10_v44/ponfiles.txt"
+	
+if config.ref == "hg19":
+    org = "HUMAN"
+    target_bed = "/mnt/ccrsf-ifx/RefGenomes/exome/S33266340_Covered_hg19.bed6"
+    library = "SureSelect_XT_HS_Human_All_Exon_V8"
+    dragen_bed = "/mnt/ccrsf-ifx/RefGenomes/exome/S33266340_Covered_hg19_nomt.bed3"
+    bbtool_fa = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19/hg19.fa"
+    cosmic="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19/COSMIC_v82_GRCh37.chr.vcf.gz"
+    dbsnp="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19/dbsnp_138.b37.chr.1.vcf.gz"
+    fregs = "/mnt/ccrsf-ifx/Software/tools/ancestry/hapmap3.8populations.hg19.freqs"
+    fasta = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19/hg19.fa"
+    fai = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19/hg19.fa.fai"
+    pon = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19/GRCh37.noCOSMIC_ClinVar.pon.chr.vcf.gz"
+    vep_species = "homo_sapiens" 
+    vep_assembly = "GRCh37"
+    vep_fasta = "/mnt/ccrsf-ifx/RefGenomes/Variant_annotation/VEP/homo_sapiens/98_GRCh37/Homo_sapiens.GRCh37.75.dna.primary_assembly.fasta"
+    hmftools_amber_loci = "/mnt/ccrsf-ifx/Software/tools/hmftools/GermlineHetPon.hg19.vcf.gz"
+    hmftools_gc_profile = "/mnt/ccrsf-ifx/Software/tools/hmftools/GC_profile.hg19.1000bp.cnp"
+    hmftools_diploid = "/mnt/ccrsf-ifx/Software/tools/hmftools/DiploidRegions.hg19.bed.gz"
+    hmftools_purple_driver_catalog = "-run_drivers -driver_gene_panel /mnt/ccrsf-ifx/Software/tools/hmftools/DriverGenePanel.37.tsv -somatic_hotspots /mnt/ccrsf-ifx/Software/tools/hmftools/KnownHotspots.somatic.37.vcf.gz -germline_hotspots /mnt/ccrsf-ifx/Software/tools/hmftools/KnownHotspots.germline.37.vcf.gz"
+    ancestry_marker_prefix = "/mnt/nasapps/development/verifybamid2/2.0.1/resource/1000g.phase3.100k.b37.vcf.gz.dat"
+    ancestry_rmd = "/mnt/ccrsf-ifx/Software/tools/verifybamid/1.0.6/resource/Illumina_SV/fastquick/1000g.pop /mnt/nasapps/development/verifybamid2/2.0.1/resource/1000g.phase3.100k.b37.vcf.gz.dat.V"
+    blackListGenesMaf = "TTN,MUC16,OBSCN,AHNAK2,SYNE1,FLG,MUC5B,DNAH17,PLEC,DST,SYNE2,NEB,HSPG2,LAMA5,AHNAK,HMCN1,USH2A,DNAH11,MACF1,MUC17,DNAH5,GPR98,FAT1,PKD1,MDN1,RNF213,RYR1,DNAH2,DNAH3,DNAH8,DNAH1,DNAH9,ABCA13,SRRM2,CUBN,SPTBN5,PKHD1,LRP2,FBN3,CDH23,DNAH10,FAT4,RYR3,PKHD1L1,FAT2,CSMD1,PCNT,COL6A3,FRAS1,FCGBP,RYR2,HYDIN,XIRP2,LAMA1"
+    systematic_noise = "/mnt/ccrsf-ifx/RefGenomes/hg38_SEQC/noise/systematic-noise-baseline-collection-1.0.0/WGS_hg19_v1.0_systematic_noise.bed"
+    sample_cross_contamination = "/opt/edico/config/sample_cross_contamination_resource_hg19.vcf.gz" 
+    somatic_sample_cross_contamination = "/opt/edico/config/somatic_sample_cross_contamination_resource_hg19.vcf.gz" 
+    somalier="/mnt/ccrsf-ifx/Software/tools/somalier/sites.hg19.vcf.gz"
+    if hasattr(config, 'version'):
+        if "dragen-4.2" in config.version:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19/hg19-alt_masked.cnv.graph.hla.rna-9-r3.0-1"
+        elif "dragen-4.4" in config.version:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19_v44/hg19-alt_masked.cnv.graph.hla.methyl_cg.rna-11-r5.0-1"
+            bbtool_fa="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19_v44/hg19-pangenome-reference-collection-v5-1/hg19.fa"
+            sample_cross_contamination = "/opt/dragen/4.4.7/resources/qc/somatic_sample_cross_contamination_resource_hg19.vcf.gz"
+            systematic_noise = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/systematic-noise-baseline-collection-2.0.0/WGS_hg19_v2.0.0_systematic_noise.snv.bed.gz "
+            systematic_noise_sv = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/sv-systematic-noise-baseline-collection-3.1.0/WGS_hg19_v3.1.0_systematic_noise.sv.bedpe.gz"
+            #cnv_pon="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/ponfiles.txt"
+            nirvana = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19_v44/nirvana"
+        else:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg19/hg19-alt_masked.cnv.graph.hla.rna-10-r4.0-1"
+        
+if config.ref == "hg38":
+    org = "HUMAN"
+    target_bed = "/mnt/ccrsf-ifx/RefGenomes/exome/S33266340_hs_hg38_SureSelect_XT_HS_Human_All_Exon_V8/S33266340_Covered_hg38_v8_mod.bed6"
+    library = "SureSelect_XT_HS_Human_All_Exon_V8"
+    dragen_bed = "/mnt/ccrsf-ifx/RefGenomes/exome/S33266340_hs_hg38_SureSelect_XT_HS_Human_All_Exon_V8/S33266340_Covered_hg38_v8_mod.bed3"
+    fregs = "/mnt/ccrsf-ifx/Software/tools/ancestry/hapmap3.8populations.hg38.freqs"
+    fasta = "/mnt/ccrsf-ifx/RefGenomes/hg38_SEQC/hg38.fa"
+    fai = "/mnt/ccrsf-ifx/RefGenomes/hg38_SEQC/hg38.fa.fai"
+    vep_species = "homo_sapiens" 
+    vep_assembly = "GRCh38"
+    vep_fasta = "/mnt/ccrsf-ifx/RefGenomes/Variant_annotation/VEP/homo_sapiens/98_GRCh38/Homo_sapiens.GRCh38.dna.primary_assembly.fasta"
+    hmftools_amber_loci = "/mnt/ccrsf-ifx/Software/tools/hmftools/GermlineHetPon.hg38.vcf.gz"
+    hmftools_gc_profile = "/mnt/ccrsf-ifx/Software/tools/hmftools/GC_profile.hg38.1000bp.cnp"
+    hmftools_diploid = "/mnt/ccrsf-ifx/Software/tools/hmftools/DiploidRegions.hg38.bed.gz"
+    hmftools_purple_driver_catalog = "-run_drivers -driver_gene_panel /mnt/ccrsf-ifx/Software/tools/hmftools/DriverGenePanel.38.feb2021.tsv -somatic_hotspots /mnt/ccrsf-ifx/Software/tools/hmftools/KnownHotspots.somatic.38.vcf.gz -germline_hotspots /mnt/ccrsf-ifx/Software/tools/hmftools/KnownHotspots.germline.38.vcf.gz"
+    ancestry_marker_prefix = "/mnt/nasapps/development/verifybamid2/2.0.1/resource/1000g.phase3.100k.b38.vcf.gz.dat"
+    ancestry_rmd = "/mnt/ccrsf-ifx/Software/tools/verifybamid/1.0.6/resource/Illumina_SV/fastquick/1000g.pop /mnt/nasapps/development/verifybamid2/2.0.1/resource/1000g.phase3.100k.b38.vcf.gz.dat.V"
+    blackListGenesMaf = "TTN,MUC16,OBSCN,AHNAK2,SYNE1,FLG,MUC5B,DNAH17,PLEC,DST,SYNE2,NEB,HSPG2,LAMA5,AHNAK,HMCN1,USH2A,DNAH11,MACF1,MUC17,DNAH5,GPR98,FAT1,PKD1,MDN1,RNF213,RYR1,DNAH2,DNAH3,DNAH8,DNAH1,DNAH9,ABCA13,SRRM2,CUBN,SPTBN5,PKHD1,LRP2,FBN3,CDH23,DNAH10,FAT4,RYR3,PKHD1L1,FAT2,CSMD1,PCNT,COL6A3,FRAS1,FCGBP,RYR2,HYDIN,XIRP2,LAMA1"
+    pon = "/mnt/ccrsf-ifx/RefGenomes/hg38_SEQC/PON/snp/1KG/1KG.2504.plus.TCGA.ACgrt0.vcf.gz"
+    cosmic="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/COSMIC_82_hg38.vcf.gz"
+    dbsnp="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/dbsnp_146.hg38.vcf.gz"
+    somalier="/mnt/ccrsf-ifx/Software/tools/somalier/sites.hg38.vcf.gz"
+    popvcf="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/1000G_phase1.snps.high_confidence.hg38.vcf.gz"
+    if hasattr(config, 'version'):
+        if "dragen-4.2" in config.version:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v42/hg38-alt_masked.cnv.graph.hla.rna-9-r3.0-1"
+            bbtool_fa="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v42/hg38Dragen_v3.10.fa"
+            sample_cross_contamination = "/opt/edico/config/sample_cross_contamination_resource_hg38.vcf.gz"
+            systematic_noise = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v42/systematic-noise-baseline-collection-1.1.0/snv_wgs_hg38_mean_v1.1_systematic_noise.bed.gz"
+            systematic_noise_sv = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v42/sv-systematic-noise-baseline-collection-2.0.1/WGS_hg38_v2.0.1_systematic_noise.sv.bedpe.gz"
+            cnv_pon="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v42/ponfiles.txt"
+            nirvana = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v42/nirvana"    
+        elif "dragen-4.3" in config.version:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/hg38-alt_masked.cnv.hla.methylated_combined.rna-10-r4.0-1"
+            bbtool_fa="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/hg38Dragen_v3.10.fa"
+            sample_cross_contamination = "/opt/dragen/4.3.13/resources/qc/somatic_sample_cross_contamination_resource_hg38.vcf.gz"
+            systematic_noise = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/systematic-noise-baseline-collection-2.0.0/WGS_hg38_v2.0.0_systematic_noise.snv.bed.gz"
+            systematic_noise_sv = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/sv-systematic-noise-baseline-collection-3.0.0/WGS_hg38_v3.0.0_systematic_noise.sv.bedpe.gz"
+            cnv_pon="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/ponfiles.txt"
+            nirvana = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v43/nirvana"
+        elif "dragen-4.4" in config.version:
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/hg38-alt_masked.cnv.graph.hla.methyl_cg.rna-11-r5.0-1_pangenome"
+            bbtool_fa="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/hg38Dragen_v3.10.fa"
+            sample_cross_contamination = "/opt/dragen/4.4.7/resources/qc/somatic_sample_cross_contamination_resource_hg38.vcf.gz"
+            systematic_noise = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/systematic-noise-baseline-collection-2.0.0/WGS_hg38_v2.0.0_systematic_noise.snv.bed.gz"
+            systematic_noise_sv = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/sv-systematic-noise-baseline-collection-3.1.0/WGS_hg38_v3.1.0_systematic_noise.sv.bedpe.gz"
+            cnv_pon="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/ponfiles.txt"
+            nirvana = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v44/nirvana"
+        elif config.version == "dragen-4.5.4":
+            ref1="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v45/hg38-alt_masked.cnv.graph.hla.methyl_cg.rna-12-r6.0-1"
+            bbtool_fa="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v45/hg38-pangenome-reference-collection-v6-1/hg38.fa"
+            sample_cross_contamination = "/opt/dragen/4.5.4/resources/qc/somatic_sample_cross_contamination_resource_hg38.vcf.gz"
+            systematic_noise = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v45/systematic-noise-baseline-collection-2.0.0/WGS_hg38_v2.0.0_systematic_noise.snv.bed.gz"
+            systematic_noise_sv = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v45/sv-systematic-noise-baseline-collection-v3.2.0-1/WGS_hg38_v3.2.0_systematic_noise.sv.bedpe.gz"
+            #cnv_pon="/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v45/ponfiles.txt"
+            nirvana = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/human/hg38_v45/nirvana"
+if config.ref == "rn6":
+    org = "Rat"
+    bbtool_fa = "/mnt/ccrsf-ifx/RefGenomes/rn6/release-103/Rattus_norvegicus.Rnor_6.0.dna.toplevel.chr.fa"
+    ref1 = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/Rat/rn6_v43/rn6_hash_v4.3_cnv_rna_methylation_v10"
+    fasta = "/mnt/ccrsf-ifx/RefGenomes/rn6/release-103/Rattus_norvegicus.Rnor_6.0.dna.toplevel.chr.fa"
+    fai = "/mnt/ccrsf-ifx/RefGenomes/rn6/release-103/Rattus_norvegicus.Rnor_6.0.dna.toplevel.fa.chr.fai"
+    dragen_bed = "/mnt/ccrsf-ifx/RefGenomes/exome/rat/S3237124_Covered_chrm.bed"
+    vep_species = "rattus_norvegicus_merged"
+    vep_assembly = "Rnor_6.0"
+    vep_fasta = "/mnt/ccrsf-ifx/RefGenomes/rn6/release-103/Rattus_norvegicus.Rnor_6.0.dna.toplevel.chr.fa"
+    hmftools_amber_loci = ""
+    hmftools_gc_profile = ""
+    ancestry_marker_prefix = ""
+    ancestry_rmd = ""
+    blackListGenesMaf = "noBlackGenes"
+
+if config.ref == "canfam4":
+    org = "DOG"
+    bbtool_fa = "/mnt/ccrsf-ifx/RefGenomes/CanFam/GSD1.0/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna"
+    ref1 = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/CanFam4/canfam4_v43"
+    fasta = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/CanFam4/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna"
+    fai = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/CanFam4/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.fai"
+    popvcf = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/CanFam4/canfam4_v43_pon.vcf.gz"
+    vep_species = "canis_lupus_familiarisgsd"
+    vep_assembly = "UU_Cfam_GSD_1.0"
+    vep_fasta = "/mnt/ccrsf-ifx/RefGenomes/DRAGEN_REF/CanFam4/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna"
+    hmftools_amber_loci = ""
+    hmftools_gc_profile = ""
+    ancestry_marker_prefix = ""
+    ancestry_rmd = ""
+    blackListGenesMaf = "noBlackGenes"
+
+if config.ref == "rheMac10":
+    org = "Rhesus monkey"
+    ref1="/staging/REF/Macaca_mulatta/rheMac10HashTableMethylation/"
