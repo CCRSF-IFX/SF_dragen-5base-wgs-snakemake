@@ -67,3 +67,11 @@ Jobs use separate staging subdirectories by project, rule, unit, and Slurm job I
 Completion requires a successful command plus nonempty declared VCF/index, metrics, and applicable BAM/gVCF outputs. VCF headers and BAM quickchecks are checked before an atomic completion marker is written. A metrics file alone cannot skip an incomplete job. Existing completed pairs can be reused when their declared outputs are present and up to date.
 
 For existing projects, their copied Snakefile/config/cluster/submit files are not automatically upgraded by changing production templates. Do not run setup over a populated project. Migrate only an inactive project after reviewing its outputs and backing up its runtime files; this deployment does not modify existing project directories.
+
+## Samtools QC sampling and memory policy
+
+The legacy `bbtools` rule now runs the shared `samtools_qc.py` helper with samtools 1.22.1; BBTools is not executed. The approximate target is 5,000,000 alignment records, not read pairs, using explicit seed 0 and QNAME-consistent sampling. No mapped/proper-pair/duplicate/QC filters are added during sampling. Small inputs are copied without sampling.
+
+Standard name collation and paired FASTQ conversion retain the existing category-0/singleton discard behavior and exclude secondary/supplementary records during FASTQ conversion. Paired names, counts, FASTQ structure and sequence/quality lengths are validated before outputs are published. Validation JSON and sampling completion files are declared workflow outputs. Existing downstream BAM/FASTQ names and FastQScreen/Kraken/Krona dependencies remain compatible. Sampling is capped at four concurrent jobs by `sampling_slots=4`.
+
+Both the main option-8 wrapper and the prepare-only helper use `setup_5base.py` to configure exclusive DRAGEN jobs with `mem=0` (all Slurm-schedulable node memory). This applies only to the five appliance rules; CPU-job memory settings remain unchanged. Existing populated projects are not automatically updated or restarted.
