@@ -1,6 +1,7 @@
 #Snakefile for Dragen DNA pipeline
 
 import config
+import csv
 import reference
 import program
 from snakemake.utils import R
@@ -75,6 +76,26 @@ dreport = one_up + "/" + project_name + "_" + currentFlowcell + "_dragen.xlsx"
 wreport = one_up + "/" + project_name + "_" + currentFlowcell + "_dragen.docx"
 dragenUsage = f'{one_up}/dragen_usage_{project_name}.csv'
 
+# The manifest, rather than symlink basenames, defines samples and every source read pair.
+with open("fastq_list.csv", newline="") as handle:
+    fastqRows = list(csv.DictReader(handle))
+manifestSamples = sorted({row["RGSM"] for row in fastqRows})
+if not manifestSamples or len({row["RGID"] for row in fastqRows}) != len(fastqRows):
+    raise ValueError("FASTQ manifest is empty or has duplicate read-group IDs")
+manifestFiles = [row[key] for row in fastqRows for key in ("Read1File", "Read2File")]
+if len(set(manifestFiles)) != len(manifestFiles):
+    raise ValueError("FASTQ manifest repeats an input file")
+
+def sample_fastqs(wildcards):
+    if hasattr(wildcards, "pair"):
+        selected = set(wildcards.pair.split("_vs_"))
+    else:
+        selected = {wildcards.sample}
+    if selected - set(manifestSamples):
+        raise ValueError("Requested sample is absent from FASTQ manifest")
+    return [row[key] for row in fastqRows if row["RGSM"] in selected
+            for key in ("Read1File", "Read2File")]
+
 contrastPairs = []
 tumorOnly = []
 normalOnly = []
@@ -112,20 +133,13 @@ try:
         else:
             sampleName2FFPE[line.split(",")[0]] = classSample(['FFPE'], ['false'])
             sampleName2FFPE[line.split(",")[1]] = classSample(['FFPE'], ['false'])
-except:
-    fastqFileNames = [os.path.basename(file).split('.')[0] for file in glob.glob(makefilebase+'/*')]
-    samps = []
-    for item in fastqFileNames:
-        newvar = item.split("_R1")
-        othervar = item.split("_R2")
-        samps.append(newvar[0])
-    new = []
-    for item in samps:
-        if '_R2_' not in item:
-            new.append(item)
-    samples = [s.replace('Sample_', '') for s in new]
-    normalOnly = samples
-    normalSamples = samples
+except FileNotFoundError:
+    samples = list(manifestSamples)
+    normalOnly = list(samples)
+    normalSamples = list(samples)
+
+if set(samples) - set(manifestSamples):
+    raise ValueError("contrast.csv references samples absent from FASTQ manifest")
 
 pair2sample = dict()
 sample2firstPair = dict()
@@ -266,7 +280,7 @@ def execute_dragen(command, command_file, complete, outputs):
     os.replace(temporary, str(complete))
 
 rule dragen_somatic:
-    input: fastq_list = "fastq_list.csv"
+    input: fastq_list = "fastq_list.csv", reads = sample_fastqs
     output:
         complete="Pair_{pair}/{pair}_complete.txt",
         vcf="Pair_{pair}/{pair}.hard-filtered.vcf.gz",
@@ -379,7 +393,7 @@ rule dragen_somatic:
 
 
 rule dragen_tumor_only:
-    input: fastq_list = "fastq_list.csv"
+    input: fastq_list = "fastq_list.csv", reads = sample_fastqs
     output:
         complete="Sample_{sample}/{sample}_complete.txt",
         vcf="Sample_{sample}/{sample}.hard-filtered.vcf.gz",
@@ -488,7 +502,7 @@ rule dragen_tumor_only:
 
 
 rule dragen_germ:
-    input: fastq_list = "fastq_list.csv"
+    input: fastq_list = "fastq_list.csv", reads = sample_fastqs
     output:
         complete="Sample_{sample}/{sample}_complete.txt",
         vcf="Sample_{sample}/{sample}.hard-filtered.vcf.gz",
@@ -928,7 +942,7 @@ rule split_reads:
 
 rule fastqc_raw:
     input:
-        "fastq_list.csv"
+        fastq_list="fastq_list.csv", reads=sample_fastqs
     output:
         forward="QC/Sample_{sample}/{sample}_raw_R1_fastqc.html",
         reverse="QC/Sample_{sample}/{sample}_raw_R2_fastqc.html"
@@ -937,11 +951,11 @@ rule fastqc_raw:
     params:
         config=clusterConfig["fastqc"]["threads"]
     run:
-        fastq_list = pd.read_csv(input[0])
+        fastq_list = pd.read_csv(input.fastq_list, dtype=str, keep_default_na=False)
         sample = wildcards.sample
         sample_rows = fastq_list[fastq_list["RGSM"] == sample]
-        r1_files = " ".join(sample_rows["Read1File"].tolist())
-        r2_files = " ".join(sample_rows["Read2File"].tolist())
+        r1_files = " ".join(shlex.quote(x) for x in sample_rows["Read1File"].tolist())
+        r2_files = " ".join(shlex.quote(x) for x in sample_rows["Read2File"].tolist())
         raw_r1 = f"QC/Sample_{sample}/{sample}_raw_R1.fastq.gz"
         raw_r2 = f"QC/Sample_{sample}/{sample}_raw_R2.fastq.gz"
         os.makedirs(os.path.dirname(raw_r1), exist_ok=True)
