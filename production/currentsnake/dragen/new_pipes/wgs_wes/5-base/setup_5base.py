@@ -26,6 +26,7 @@ PRODUCTION_5BASE = Path(
 )
 CORE_TEMPLATES = ("Snakefile", "reference.py", "program.py")
 KNOWN_HELPERS = {
+    "samtools_qc": "samtools_qc.py",
     "report_5base": "run_report_dragen_5base.py",
     "meta2json_5base": "run_meta2json_dragen_5base.py",
 }
@@ -310,6 +311,10 @@ def configure_submit(path: Path, node_key: str) -> None:
         if text.count(" -j 100 ") != 1:
             raise SetupError("unexpected submit template: cannot install DRAGEN concurrency cap")
         text = text.replace(" -j 100 ", f" -j 100 --resources dragen_slots={limit} ")
+    if re.search(r"(?<!\S)sampling_slots=\d+", text):
+        text = re.sub(r"(?<!\S)sampling_slots=\d+", "sampling_slots=4", text)
+    else:
+        text = text.replace(f"--resources dragen_slots={limit}", f"--resources dragen_slots={limit} sampling_slots=4")
     path.write_text(text)
 
 def patch_cluster(path: Path, node: str, partition: str) -> None:
@@ -319,6 +324,7 @@ def patch_cluster(path: Path, node: str, partition: str) -> None:
         raise SetupError("cluster template lacks active DRAGEN rule(s): " + ", ".join(absent))
     for rule in APPLIANCE_RULES:
         cluster[rule]["partition"] = cluster_route(node, partition)
+        cluster[rule]["mem"] = "0"  # All schedulable memory on the exclusive DRAGEN node.
     # Report generation and usage aggregation are CPU jobs, not appliance jobs.
     cluster["dragen_report"]["partition"] = "short"
     cluster.setdefault("dragen_usage", {}).update({"partition": "norm", "threads": "1", "mem": "4g", "time": "01:00:00"})
@@ -352,6 +358,8 @@ def verify_generated(
     for rule, values in cluster.items():
         if rule in APPLIANCE_RULES and values.get("partition") != cluster_route(node, validate_node(node + "v45")[1] if node != "poolv45" else "dragen"):
             raise SetupError(f"DRAGEN cluster route is inconsistent for {rule}")
+        if rule in APPLIANCE_RULES and str(values.get("mem")) != "0":
+            raise SetupError(f"DRAGEN cluster memory must request the whole exclusive node for {rule}")
     with (stage / "fastq_list.csv").open(newline="") as handle:
         rows = list(csv.DictReader(handle))
     if len(rows) != len(pairs) or {row["RGSM"] for row in rows} != set(pairs):
