@@ -226,10 +226,19 @@ def dragen_workdir(rule, unit):
 
 def prepare_appliance(rule, unit, output_dir):
     node_key = getattr(config, "dragen_node", "")
-    host = socket.gethostname().split(".")[0]
+    host = socket.gethostname().split(".")[0].lower()
+    # Slurm NodeName differs from the appliance OS hostname (scontrol NodeHostName).
+    hostname_nodes = {
+        "fscsfl-dragn05p": "dn005",
+        "fscsfl-dragn06p": "dn006",
+        "fscsfl-dragn07p": "dn007",
+        "fscsfl-dragn08p": "dn008",
+        "fscbil-dragn01p": "dn100",
+    }
+    node = hostname_nodes.get(host, host)
     allowed = {"dn005", "dn006", "dn007", "dn008"} if node_key == "poolv45" else {node_key[:-3]} if node_key else set()
-    if allowed and host not in allowed:
-        raise ValueError("DRAGEN job landed outside its configured node selection: " + host)
+    if allowed and node not in allowed:
+        raise ValueError("DRAGEN job landed outside its configured node selection: " + host + " (node " + node + ")")
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(dragen_workdir(rule, unit), exist_ok=True)
 
@@ -896,17 +905,26 @@ rule gzip_pass_snv_vcf_joint:
     shell: "module load htslib; bgzip -f {input}"
 
 rule bbtools:
+    # Retain the legacy rule/output name for downstream compatibility; BBTools is not executed.
     input: chgnm_check
-    output: "Sample_{sample}/{sample}_5million.bam"
-    threads:8
-    params: sample = "{sample}", config = clusterConfig["bbtools"]["mem"]
-    shell: '{program.bbtools} -Xmx{params.config} in=Sample_{params.sample}/{params.sample}.bam out={output} samplereads=5000000 ref={reference.bbtool_fa} 2>Sample_{params.sample}/{params.sample}_bbtools.log && echo "bbtools of {params.sample} is complete" >> Sample_{params.sample}/{params.sample}_bbtools_complete.txt'
+    output:
+        bam="Sample_{sample}/{sample}_5million.bam",
+        validation="Sample_{sample}/{sample}_samtools_sample.validation.json",
+        complete="Sample_{sample}/{sample}_samtools_sample_complete.txt"
+    threads: 4
+    resources: sampling_slots=1
+    log: "Sample_{sample}/{sample}_samtools_sample.log"
+    shell: '/mnt/nasapps/development/python/3.7.1/bin/python3 {program.samtools_qc:q} sample --input Sample_{wildcards.sample}/{wildcards.sample}.bam --output {output.bam} --metadata {output.validation} --complete {output.complete} --threads {threads} --target 5000000 --seed 0 >{log} 2>&1'
 
 rule split_reads:
     input: "Sample_{sample}/{sample}_5million.bam"
-    output: f1 = temp("Sample_{sample}/{sample}_R1_5million.fastq"), f2 = temp("Sample_{sample}/{sample}_R2_5million.fastq")
+    output:
+        f1=temp("Sample_{sample}/{sample}_R1_5million.fastq"),
+        f2=temp("Sample_{sample}/{sample}_R2_5million.fastq"),
+        validation="Sample_{sample}/{sample}_paired_fastq.validation.json"
+    threads: 4
     log: "Sample_{sample}/{sample}_splitreads.log"
-    shell: "set -o pipefail; /mnt/nasapps/production/samtools/1.22.1/bin/samtools collate -u -O {input} 2>{log} | /mnt/nasapps/production/samtools/1.22.1/bin/samtools fastq -n -1 {output.f1} -2 {output.f2} -0 /dev/null -s /dev/null - 2>>{log}"
+    shell: '/mnt/nasapps/development/python/3.7.1/bin/python3 {program.samtools_qc:q} fastq --input {input} --r1 {output.f1} --r2 {output.f2} --metadata {output.validation} --log {log} --threads {threads}'
 
 rule fastqc_raw:
     input:
