@@ -31,6 +31,7 @@ def print_usage():
     """Print usage information for the script"""
     print("USAGE: python run_snakemake_dragen.py full/path/to/unaligned/project_dir pipeline_to_run genome_version paired_or_single_end dragen_version/node staging")
     print("EXAMPLE: python run_snakemake_dragen.py /path/to/Unaligned/PROJECT 8 hg38 2 dn008v45 staging01")
+    print("Option 8 also accepts a quoted comma-separated list of flowcell project directories.")
     print("pipeline choices:")
     print("              1: Exome (if contrast.csv not provided, then will run as germline analysis)")
     print("              2: gDNA (if contrast.csv not provided, then will run as germline analysis)")
@@ -499,16 +500,16 @@ def preflight_option8(unaligned_path, genome, paired, dragen_version, staging):
         raise ValueError("option 8 requires a supported DRAGEN 4.5.4 node key")
     if staging not in ("staging01", "staging02"):
         raise ValueError("option 8 staging must be staging01 or staging02")
-    if "," in unaligned_path:
-        raise ValueError("option 8 accepts exactly one unaligned directory")
     helper = load_5base_helper()
-    unaligned = Path(unaligned_path).expanduser().resolve()
+    unaligned = helper.parse_input_paths(unaligned_path)
     analysis = Path.cwd().resolve()
     helper.check_analysis_target(analysis, unaligned)
-    pairs = helper.discover_fastqs(unaligned)
+    overrides = helper.read_reference_overrides(analysis / "reference_overrides.csv")
+    plan = helper.discover_input_plan(unaligned, overrides)
     contrast = analysis / "contrast.csv"
-    helper.validate_contrast(contrast if contrast.exists() else None, pairs)
+    helper.validate_contrast(contrast if contrast.exists() else None, plan["samples"])
     helper.validate_node(dragen_version)
+    return plan
 
 
 def submit_job():
@@ -564,7 +565,7 @@ def main():
 
     if pipeline_num == "8":
         try:
-            preflight_option8(unaligned_path, genome, paired, dragen_version, staging)
+            option8_plan = preflight_option8(unaligned_path, genome, paired, dragen_version, staging)
         except (ValueError, RuntimeError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             sys.exit(1)
@@ -573,7 +574,11 @@ def main():
     rglb = prepare_dragen_environment(pipeline_num, genome, paired, dragen_version, staging)
     
     # Create fastq links and generate fastq_list.csv
-    abs_paths = create_fastq_links(unaligned_path, rglb)
+    if pipeline_num == "8":
+        load_5base_helper().write_input_plan(option8_plan, Path.cwd())
+        abs_paths = ",".join(option8_plan["inputs"])
+    else:
+        abs_paths = create_fastq_links(unaligned_path, rglb)
     
     # Create config.py file
     create_config_file(abs_paths, pipeline_num, genome, paired, dragen_version, staging)
