@@ -7,6 +7,7 @@ import argparse
 import ast
 import csv
 import importlib.util
+import hashlib
 import json
 import os
 import re
@@ -61,15 +62,36 @@ def resolved(path: Path) -> Path:
     return path.expanduser().resolve(strict=False)
 
 
-def resolve_arguments(args: argparse.Namespace) -> Tuple[Path, Path, Optional[Path]]:
+def parse_input_paths(value) -> List[Path]:
+    """Canonical deterministic input order; repeated sources are an error, never double-counted."""
+    values = value if isinstance(value, (list, tuple)) else str(value).split(",")
+    paths = []
+    for raw in values:
+        raw = str(raw).strip()
+        if not raw:
+            raise SetupError("empty unaligned directory in comma-separated input")
+        p = Path(raw).expanduser()
+        if p.is_symlink():
+            raise SetupError("unaligned directory must not be a symlink: " + raw)
+        p = p.resolve()
+        if not p.is_dir() or re.search(r"[\s,;\\\"'`$<>|&(){}]", str(p)):
+            raise SetupError("unaligned directory is inaccessible or contains unsafe characters: " + raw)
+        if p in paths:
+            raise SetupError("duplicate unaligned directory: " + str(p))
+        if any(is_within(p, x) or is_within(x, p) for x in paths):
+            raise SetupError("unaligned directories must not contain one another")
+        paths.append(p)
+    if not paths:
+        raise SetupError("at least one unaligned directory is required")
+    return sorted(paths, key=str)
+
+
+def resolve_arguments(args: argparse.Namespace):
     raw_analysis = args.analysis.expanduser()
     if raw_analysis.is_symlink():
         raise SetupError("analysis path must not be a symlink")
-    return (
-        resolved(args.unaligned),
-        raw_analysis.resolve(strict=False),
-        resolved(args.contrast) if args.contrast else None,
-    )
+    return (parse_input_paths(args.unaligned), raw_analysis.resolve(strict=False),
+            resolved(args.contrast) if args.contrast else None)
 
 
 def is_within(path: Path, parent: Path) -> bool:
@@ -81,6 +103,10 @@ def is_within(path: Path, parent: Path) -> bool:
 
 
 def check_analysis_target(analysis: Path, unaligned: Path) -> None:
+    if isinstance(unaligned, (list, tuple)):
+        for source in unaligned:
+            check_analysis_target(analysis, source)
+        return
     production = PRODUCTION_5BASE.resolve()
     if is_within(analysis, unaligned) or is_within(unaligned, analysis):
         raise SetupError("analysis and unaligned directories must not contain one another")
@@ -92,10 +118,10 @@ def check_analysis_target(analysis: Path, unaligned: Path) -> None:
         if not analysis.is_dir() or analysis.is_symlink():
             raise SetupError("analysis path must be a real directory")
         entries = list(analysis.iterdir())
-        bad = [p.name for p in entries if p.name != "contrast.csv" or not p.is_file() or p.is_symlink()]
+        bad = [p.name for p in entries if p.name not in ("contrast.csv", "reference_overrides.csv") or not p.is_file() or p.is_symlink()]
         if bad:
             raise SetupError(
-                "existing analysis directory may contain only a regular contrast.csv; found: "
+                "existing analysis directory may contain only regular contrast.csv/reference_overrides.csv inputs; found: "
                 + ", ".join(sorted(bad))
             )
     elif not analysis.parent.is_dir():
@@ -134,6 +160,205 @@ def discover_fastqs(unaligned: Path) -> Dict[str, Tuple[Path, Path]]:
             raise SetupError(f"sample {sample!r} has mismatched R1/R2 filename stems")
         pairs[sample] = (reads["1"][0], reads["2"][0])
     return pairs
+
+
+FASTQ_COLUMNS = ("RGID", "RGSM", "RGLB", "RGPL", "Lane", "Read1File", "Read2File")
+SAFE_SAMPLE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+PAIR_RE = re.compile(r"^(?P<prefix>.+?)(?:_L(?P<lane>\d{3}))?_R(?P<read>[12])_(?P<chunk>\d{3})\.fastq\.gz$")
+
+
+def read_reference_overrides(source: Path) -> dict:
+    if not source.exists():
+        return {}
+    if not source.is_file() or source.is_symlink():
+        raise SetupError("reference overrides must be a regular file: " + str(source))
+    overrides = {}
+    with source.open(newline="") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames != ["Sample_Name", "Reference_Genome", "Reason"]:
+            raise SetupError("reference override columns must be Sample_Name,Reference_Genome,Reason")
+        for row in reader:
+            if None in row or any(row.get(k) is None for k in reader.fieldnames):
+                raise SetupError("malformed reference override row")
+            sample = row["Sample_Name"]
+            if not SAFE_SAMPLE.fullmatch(sample) or sample in overrides or row["Reference_Genome"] != "hg38" or not row["Reason"].strip():
+                raise SetupError("invalid or duplicate reference override: " + sample)
+            overrides[sample] = {"Reference_Genome": "hg38", "Reason": row["Reason"]}
+    return overrides
+
+
+def input_metadata(root: Path, samples: Iterable[str], required: bool, overrides: dict) -> dict:
+    """Use the run's project-scoped LIMS export, never contacts or unrelated samples."""
+    source = root.parent.parent / (root.parent.parent.name + "_metadata.csv")
+    if not source.is_file():
+        if required:
+            raise SetupError("multi-flowcell input requires run metadata: " + str(source))
+        return {"source": None, "identities": {}, "effective_identities": {}}
+    identities = {}
+    effective = {}
+    keys = ("LIMSID", "Sample_Name", "Project", "NAS", "Application", "Index1", "Index2", "Reference_Genome")
+    with source.open(newline="") as handle:
+        reader = csv.DictReader(handle)
+        if not set(keys).issubset(reader.fieldnames or []):
+            raise SetupError("run metadata lacks required sample identity columns: " + str(source))
+        for row in reader:
+            if row["Project"] != root.name:
+                continue
+            sample = row["Sample_Name"]
+            identity = {k: row[k].strip() for k in keys}
+            if sample in identities:
+                raise SetupError("duplicate/ambiguous metadata sample: " + sample)
+            if not identity["LIMSID"]:
+                raise SetupError("missing LIMS identity in metadata: " + sample)
+            if required and ("5base" not in re.sub(r"[^a-z0-9]", "", identity["Application"].lower()) or not identity["Index1"] or not identity["Index2"]):
+                raise SetupError("missing index identity or incompatible assay in metadata: " + sample)
+            reference_matches = identity["Reference_Genome"].lower() in ("human_hg38", "hg38")
+            if required and not reference_matches and sample not in overrides:
+                raise SetupError("reference metadata needs review for " + sample + ": " + identity["Reference_Genome"] + "; hg38 is required; supply an explicit project reference_overrides.csv only after confirmation")
+            identities[sample] = identity
+            effective[sample] = dict(identity)
+            if reference_matches or sample in overrides:
+                effective[sample]["Reference_Genome"] = "hg38"
+    if set(identities) != set(samples):
+        raise SetupError("metadata/FASTQ sample sets differ for " + str(root))
+    if len({r["LIMSID"] for r in identities.values()}) != len(identities):
+        raise SetupError("multiple sample names map to the same LIMS identity")
+    return {"source": str(source), "identities": identities, "effective_identities": effective}
+
+
+def native_read_groups(root: Path, read1_files: set) -> dict:
+    source = root.parent / "Reports" / "fastq_list.csv"
+    if not source.is_file():
+        return {}
+    found = {}
+    with source.open(newline="") as handle:
+        for row in csv.DictReader(handle):
+            value = Path(row.get("Read1File", ""))
+            candidates = [value] if value.is_absolute() else [root.parent.parent / value, root.parent / value, root / value, source.parent / value]
+            matches = {str(p.resolve()) for p in candidates} & read1_files
+            if not matches:
+                continue
+            if len(matches) != 1:
+                raise SetupError("ambiguous native FASTQ manifest path")
+            key = matches.pop()
+            if key in found:
+                raise SetupError("native FASTQ manifest repeats a read pair: " + key)
+            mate = Path(row.get("Read2File", ""))
+            mate_candidates = [mate] if mate.is_absolute() else [root.parent.parent / mate, root.parent / mate, root / mate, source.parent / mate]
+            row = dict(row)
+            row["mate_candidates"] = {str(p.resolve()) for p in mate_candidates}
+            row["source_manifest"] = str(source)
+            found[key] = row
+    if set(found) != read1_files:
+        raise SetupError("native FASTQ manifest does not cover every selected read pair: " + str(source))
+    return found
+
+
+def discover_input_plan(value, reference_overrides=None) -> dict:
+    roots = parse_input_paths(value)
+    reference_overrides = reference_overrides or {}
+    if any(not isinstance(v, dict) or v.get("Reference_Genome") != "hg38" or not v.get("Reason", "").strip() for v in reference_overrides.values()):
+        raise SetupError("reference overrides must explicitly select hg38 and include a reason")
+    multi = len(roots) > 1
+    if multi and len({p.name for p in roots}) != 1:
+        raise SetupError("multi-flowcell project directory names must match")
+    run_names = [p.parent.parent.name for p in roots]
+    if multi and len(set(run_names)) != len(run_names):
+        raise SetupError("duplicate flowcell/run identity among input directories")
+    all_rows, metadata, source_stats = [], [], set()
+    first_samples = None
+    for root in roots:
+        groups = {}
+        sample_prefixes, lane_modes = {}, {}
+        locations = [(None, root)] + [(p.name[7:], p) for p in sorted(root.glob("Sample_*")) if p.is_dir()]
+        for directory_sample, directory in locations:
+            for path in sorted(directory.glob("*.fastq.gz")):
+                match = PAIR_RE.fullmatch(path.name)
+                if not match:
+                    raise SetupError("unsupported/ambiguous FASTQ filename: " + str(path))
+                prefix, lane, read, chunk = (match.group(k) for k in ("prefix", "lane", "read", "chunk"))
+                has_identity_metadata = (root.parent.parent / (root.parent.parent.name + "_metadata.csv")).is_file() or (root.parent / "Reports" / "fastq_list.csv").is_file()
+                sample = directory_sample or (re.sub(r"_S\d+$", "", prefix) if multi or has_identity_metadata else prefix)
+                if not SAFE_SAMPLE.fullmatch(sample) or "_vs_" in sample:
+                    raise SetupError("unsafe or ambiguous sample name: " + sample)
+                if directory_sample and prefix not in (sample, "Sample_" + sample) and re.sub(r"_S\d+$", "", prefix) not in (sample, "Sample_" + sample):
+                    raise SetupError("sample directory and FASTQ filename disagree: " + str(path))
+                if sample in sample_prefixes and sample_prefixes[sample] != prefix:
+                    raise SetupError("sample has ambiguous FASTQ/index prefixes: " + sample)
+                sample_prefixes[sample] = prefix
+                if sample in lane_modes and lane_modes[sample] != bool(lane):
+                    raise SetupError("sample mixes lane-split and unsplit FASTQs: " + sample)
+                lane_modes[sample] = bool(lane)
+                if not path.is_file() or not os.access(path, os.R_OK) or path.stat().st_size <= 0:
+                    raise SetupError("FASTQ inaccessible or empty: " + str(path))
+                identity = (path.stat().st_dev, path.stat().st_ino)
+                if identity in source_stats:
+                    raise SetupError("duplicate FASTQ path/inode, including aliases: " + str(path))
+                source_stats.add(identity)
+                key = (sample, prefix, lane or "1", chunk)
+                if read in groups.setdefault(key, {}):
+                    raise SetupError("duplicate FASTQ read identity: " + str(path))
+                groups[key][read] = str(path.resolve())
+        if not groups:
+            raise SetupError("no paired FASTQs found in " + str(root))
+        samples = {key[0] for key in groups}
+        if first_samples is not None and samples != first_samples:
+            raise SetupError("flowcell sample sets differ; missing=" + ",".join(sorted(first_samples - samples)) + "; extra=" + ",".join(sorted(samples - first_samples)))
+        first_samples = samples
+        info = input_metadata(root, samples, multi, reference_overrides)
+        metadata.append(info)
+        if multi and len(metadata) > 1 and info["effective_identities"] != metadata[0]["effective_identities"]:
+            changed = [s for s in sorted(samples) if info["effective_identities"][s] != metadata[0]["effective_identities"][s]]
+            raise SetupError("cross-flowcell sample/library metadata differ: " + ",".join(changed))
+        for key, reads in groups.items():
+            if set(reads) != {"1", "2"}:
+                raise SetupError("missing R1/R2 mate for " + repr(key) + " in " + str(root))
+        native = native_read_groups(root, {r["1"] for r in groups.values()})
+        for (sample, prefix, lane, chunk), reads in sorted(groups.items()):
+            original = native.get(reads["1"], {})
+            if original:
+                if original.get("RGSM") not in (sample, "Sample_" + sample) or reads["2"] not in original["mate_candidates"]:
+                    raise SetupError("native manifest sample/mate disagrees with FASTQs: " + reads["1"])
+                if not original.get("Lane", "").isdigit():
+                    raise SetupError("native manifest has invalid logical lane")
+                lane = original["Lane"]
+            run = root.parent.parent.name
+            suffix = hashlib.sha256((sample + ":" + prefix + ":" + lane + ":" + chunk).encode()).hexdigest()[:12]
+            rgid = sample + "." + run + ".L" + lane + ".C" + chunk + "." + suffix
+            library = original.get("RGLB", "WGS")
+            if library in ("", "UnknownLibrary"):
+                library = "WGS"  # Preserve the established pipeline library policy, not a new inferred library.
+            all_rows.append(dict(RGID=rgid, RGSM=sample, RGLB=library, RGPL="Illumina", Lane=lane,
+                                 Read1File=reads["1"], Read2File=reads["2"], source_input=str(root),
+                                 source_run=run, native_RGID=original.get("RGID"),
+                                 native_manifest=original.get("source_manifest"),
+                                 lane_semantics="native logical lane" if original else "filename lane, or legacy 1 for unsplit input"))
+    if len({r["RGID"] for r in all_rows}) != len(all_rows):
+        raise SetupError("read-group IDs are not unique")
+    if set(reference_overrides) - first_samples:
+        raise SetupError("reference override names samples absent from FASTQs")
+    return dict(schema_version=1, inputs=[str(p) for p in roots], samples=sorted(first_samples),
+                sample_set_policy="identical across flowcells", read_groups=all_rows, metadata=metadata,
+                reference_overrides=reference_overrides,
+                identity_policy="exact sample names plus matching LIMS/project/index/reference metadata for multiple inputs",
+                library_policy="native named library when available; otherwise preserve legacy WGS library label")
+
+
+def write_input_plan(plan: dict, directory: Path) -> None:
+    fastq = directory / "fastq"
+    if fastq.exists() or (directory / "fastq_list.csv").exists() or (directory / "input_manifest.json").exists():
+        raise SetupError("refusing to overwrite existing FASTQ setup")
+    fastq.mkdir()
+    one_per_sample = len(plan["inputs"]) == 1 and len(plan["read_groups"]) == len(plan["samples"])
+    for row in plan["read_groups"]:
+        for read in (1, 2):
+            label = row["RGSM"] if one_per_sample else row["RGID"]
+            (fastq / (label + "_R%d_001.fastq.gz" % read)).symlink_to(row["Read%dFile" % read])
+    with (directory / "fastq_list.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FASTQ_COLUMNS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows({k: row[k] for k in FASTQ_COLUMNS} for row in plan["read_groups"])
+    (directory / "input_manifest.json").write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
 
 
 def contrast_samples(path: Path) -> List[str]:
@@ -334,7 +559,7 @@ def patch_cluster(path: Path, node: str, partition: str) -> None:
 
 def write_config(path: Path, unaligned: Path, analysis: Path, node_key: str = "dn008v45") -> None:
     path.write_text(
-        f'unaligned={json.dumps(str(unaligned))}\nanalysis={json.dumps(str(analysis))}\n'
+        f'unaligned={json.dumps(",".join(str(p) for p in parse_input_paths(unaligned)))}\nanalysis={json.dumps(str(analysis))}\n'
         'pipeline="8"\nref="hg38"\npaired="2"\nversion="dragen-4.5.4"\n'
         f'staging={json.dumps(str(analysis))}\n'
         f'dragen_node={json.dumps(node_key)}\nmax_dragen_jobs={4 if node_key == "poolv45" else 1}\n'
@@ -344,7 +569,7 @@ def write_config(path: Path, unaligned: Path, analysis: Path, node_key: str = "d
 def verify_generated(
     stage: Path,
     analysis: Path,
-    pairs: Dict[str, Tuple[Path, Path]],
+    plan: dict,
     node: str,
     helper_base: Path,
 ) -> None:
@@ -362,8 +587,13 @@ def verify_generated(
             raise SetupError(f"DRAGEN cluster memory must request the whole exclusive node for {rule}")
     with (stage / "fastq_list.csv").open(newline="") as handle:
         rows = list(csv.DictReader(handle))
-    if len(rows) != len(pairs) or {row["RGSM"] for row in rows} != set(pairs):
-        raise SetupError("generic FASTQ manifest differs from validated input")
+    expected = [{k: str(row[k]) for k in FASTQ_COLUMNS} for row in plan["read_groups"]]
+    if rows != expected:
+        raise SetupError("generated FASTQ manifest differs from validated read groups")
+    if json.loads((stage / "input_manifest.json").read_text()) != plan:
+        raise SetupError("generated input provenance differs from validated input")
+    if any(not p.is_file() for p in (stage / "fastq").iterdir()):
+        raise SetupError("generated FASTQ link is missing or invalid")
     validate_templates(stage, helper_base=helper_base)
 
 
@@ -377,7 +607,7 @@ def install_stage(stage: Path, analysis: Path, preserve_contrast: bool) -> None:
             current = os.lstat(str(analysis))
             if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
                 raise SetupError("analysis directory changed before install")
-            if item.name == "contrast.csv" and preserve_contrast:
+            if (item.name == "contrast.csv" and preserve_contrast) or (item.name == "reference_overrides.csv" and (analysis / item.name).exists()):
                 continue
             os.replace(str(item), item.name, dst_dir_fd=fd)
     finally:
@@ -387,12 +617,14 @@ def install_stage(stage: Path, analysis: Path, preserve_contrast: bool) -> None:
 def setup(args: argparse.Namespace) -> None:
     unaligned, analysis, contrast = resolve_arguments(args)
     check_analysis_target(analysis, unaligned)
-    pairs = discover_fastqs(unaligned)
+    override_source = analysis / "reference_overrides.csv"
+    overrides = read_reference_overrides(override_source)
+    plan = discover_input_plan(unaligned, overrides)
     existing_contrast = analysis / "contrast.csv"
     if contrast and existing_contrast.exists() and contrast != existing_contrast.resolve():
         raise SetupError("use either existing analysis/contrast.csv or --contrast, not both")
     selected_contrast = contrast or (existing_contrast if existing_contrast.exists() else None)
-    validate_contrast(selected_contrast, pairs)
+    validate_contrast(selected_contrast, plan["samples"])
     node, partition = validate_node(args.node)
     template_dir = Path(__file__).resolve().parent
     validate_templates(template_dir)
@@ -402,10 +634,8 @@ def setup(args: argparse.Namespace) -> None:
         stage = Path(temp_name)
         with working_directory(stage):
             try:
-                helper_node = args.node if args.node != "poolv45" else "dn008v45"
                 launcher.prepare_dragen_environment("8", "hg38", "2", args.node, "staging02")
-                launcher.create_fastq_links(str(unaligned), "WGS")
-                launcher.create_config_file(str(unaligned), "8", "hg38", "2", args.node, "staging02")
+                write_input_plan(plan, stage)
             except SystemExit as exc:
                 raise SetupError(f"generic launcher helper failed ({exc.code})") from exc
         for name in template_names(template_dir):
@@ -416,7 +646,9 @@ def setup(args: argparse.Namespace) -> None:
         configure_submit(stage / "submit.sh", args.node)
         if selected_contrast:
             shutil.copy2(selected_contrast, stage / "contrast.csv")
-        verify_generated(stage, analysis, pairs, node, template_dir)
+        if override_source.exists():
+            shutil.copy2(override_source, stage / "reference_overrides.csv")
+        verify_generated(stage, analysis, plan, node, template_dir)
         if not analysis.exists():
             try:
                 analysis.mkdir()
@@ -438,7 +670,7 @@ def setup(args: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Prepare and dry-run the dedicated hg38 paired-WGS 5-base route; never submit jobs.")
-    p.add_argument("unaligned", type=Path, help="single directory containing one FASTQ pair per sample")
+    p.add_argument("unaligned", help="one directory or comma-separated flowcell project directories; all sample sets must match")
     p.add_argument("analysis", type=Path, help="new empty directory, or directory containing only contrast.csv")
     p.add_argument("--node", choices=sorted(NODE_CONFIG), default="dn008v45", help="validated DRAGEN 4.5.4 node key")
     p.add_argument("--contrast", type=Path, help="optional external contrast.csv; omission selects germline analysis")
