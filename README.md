@@ -74,3 +74,19 @@ Deploy `samtools_qc.py` beside the 5-base templates. `program.py` references tha
 Only the five DRAGEN appliance rules receive exclusive allocations with `mem=0`, requesting all Slurm-schedulable node memory. Non-appliance memory settings and the existing DRAGEN node selection/concurrency limits remain unchanged. Appliance hostname checks normalize operating-system hostnames to configured Slurm node identifiers.
 
 Nine validation checks passed, including synthetic reproducible/template-consistent sampling, exact small-input copying, flag retention, paired FASTQ and negative controls, helper/allocation guards, resource-policy checks, and complete isolated mixed-cohort and germline Snakemake dry-runs. These validate code and command generation, not a new end-to-end production analysis.
+
+## Multi-flowcell 5-base input (2026-11-02)
+
+Option 8 accepts a quoted comma-separated list of flowcell project directories:
+
+```bash
+run_snakemake_dragen.py '/path/to/RUN_A/Unaligned/PROJECT,/path/to/RUN_B/Unaligned/PROJECT' 8 hg38 2 poolv45 staging01
+```
+
+Run setup in a new analysis directory. The prepare-only helper accepts the same input string. Project names and sample sets must match, with consistent project-scoped LIMS identity, indexes, assay and reference metadata. Duplicate directories or physical FASTQs, missing mates and ambiguous naming are rejected. Boundary whitespace is normalized; directory order produces the same manifest.
+
+Every flowcell/lane/chunk retains a separate deterministic RGID and its biological sample RGSM in `fastq_list.csv`. DRAGEN selects all read groups for that sample. `input_manifest.json` records source and metadata provenance; the Snakefile derives its samples from `fastq_list.csv` and declares every source FASTQ as an input. Single-flowcell operation and existing one-pair symlink names remain supported.
+
+For a confirmed reference-label error, an optional project-local `reference_overrides.csv` uses the exact columns `Sample_Name,Reference_Genome,Reason`, with an explicitly confirmed sample, `hg38` and a nonempty reason. Original metadata and the effective reference remain recorded separately. This mechanism cannot override sample, project, library or index identity, and setup does not edit shared run metadata.
+
+Validation passed 30 checks and four isolated dry-runs covering multi-flowcell mixed/germline input, single-flowcell compatibility and explicit reference overrides, plus a deployed-wrapper setup ending with answer `n`. DRAGEN 4.5.4, methylation masking, samtools QC and appliance resource policies are retained. These checks establish setup and DAG behavior; they do not claim a completed production analysis.
