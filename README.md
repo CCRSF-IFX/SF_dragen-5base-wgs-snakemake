@@ -21,9 +21,9 @@ The original sequential production source is preserved at tag `baseline-sequenti
 ## Run on FRCE
 
 
-1. Log in as `ccrsfifx` and enter a new analysis directory named `Analysis/RUN/PROJECT`. It must be empty or contain only a regular `contrast.csv`.
+1. Log in as `ccrsfifx` and enter a new analysis directory named `Analysis/RUN/PROJECT`. It must be empty or contain only regular `contrast.csv` and/or `reference_overrides.csv` input files.
 2. For paired somatic analysis, create a headerless `contrast.csv` with tumor, normal, and optional FFPE `yes`/`no` columns. For example: `TUMOR_01,NORMAL_01,no`. Omit the file for germline analysis.
-3. Run the command above against one demultiplexed project containing one R1/R2 pair per sample. Supported selections: `poolv45` (four-node pool), `dn005v45`, `dn006v45`, `dn007v45`, `dn008v45`, and `dn100v45` (individual selections run one appliance job at a time). `staging01` uses `/staging/test`; `staging02` uses the analysis directory.
+3. Run the command above against one project directory or a quoted comma-separated list of matching flowcell project directories. Every R1/R2 pair is retained as a read group. Supported selections: `poolv45` (four-node pool), `dn005v45`, `dn006v45`, `dn007v45`, `dn008v45`, and `dn100v45` (individual selections run one appliance job at a time). `staging01` uses `/staging/test`; `staging02` uses the analysis directory.
 4. Review `config.py`, `cluster.json`, `submit.sh`, and `dryrun_all_commands.txt`. Enter `n` at the submission prompt to stop after setup or `y` to submit.
 
 
