@@ -30,3 +30,7 @@ python -m unittest discover -s /path/to/checkout/tests -p "test_*.py" -v
 ```
 
 The runtime guard tests mock scientific execution. The separate checkout tests/validate_parallel.py performs genuine Snakemake dry-runs and DAG checks in isolated fixtures; it never submits or runs analysis. Run that integration driver with the site Python 3.7.1 and a new writable validation directory. The helper generates native pipeline=8 configuration and a capped submit script.
+
+## Runtime QC helper and scheduling
+
+Deploy `samtools_qc.py` alongside these templates. `program.py` references its production absolute path, validated through `KNOWN_HELPERS`. New setup scripts include `sampling_slots=4` alongside the existing DRAGEN slot limit. Appliance cluster entries request `mem=0` on exclusive allocations; non-appliance memory values are unchanged. The setup entrypoint remains prepare-only and does not submit an analysis.
