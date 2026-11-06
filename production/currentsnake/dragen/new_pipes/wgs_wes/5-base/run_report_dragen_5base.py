@@ -6,8 +6,9 @@
 #                   3. added parsePurpleDriverGenes() to parse purple results and generate the spreadsheet of DriverGenesCNV
 #2021/09/28 shent2: removed the column of raw coverage from the Excel report
                   
-import re,os,sys,warnings,argparse,subprocess
+import re,os,sys,warnings,argparse,subprocess,csv
 import xlsxwriter
+from methylation_5base import add_methylation_worksheets
 
 parser = argparse.ArgumentParser(description="""Generate an Excel report from
                                                 dragen exome somatic metrics.""")
@@ -902,6 +903,34 @@ def writeCopyNumberVariantCallingMetrics(files, workbook, pipeline):
         worksheet.write_number(numRows, 23, percentagePassingAmplications, format_number)
         worksheet.write_number(numRows, 24, percentagePassingDeletions, format_number)
 
+def parseSampleMappingSummary(fileName):
+    """Read sample-wide totals; RG IDs can include multiple runs/lanes."""
+    sample = classSample()
+    metrics = {
+        "Total input reads": ("totalInputReads", None, int),
+        "Mapped reads": ("mappedReads", "percentMappedReads", int),
+        "Number of duplicate marked reads": ("duplicateReads", "percentDuplicateReads", int),
+        "Number of unique & mapped reads": ("uniquelyMappedReads", "percentUniquelyMappedReads", int),
+        "Insert length: mean": ("meanInsertSize", None, float),
+    }
+    with open(fileName, newline="") as handle:
+        for row in csv.reader(handle):
+            if len(row) < 4 or row[0] != "MAPPING/ALIGNING SUMMARY" or row[2] not in metrics:
+                continue
+            attribute, percent, convert = metrics[row[2]]
+            value = row[3]
+            if attribute == "meanInsertSize" and value.isalpha():
+                sample.addAttribute(attribute, value)
+            else:
+                sample.addAttribute(attribute, convert(value))
+            if percent:
+                sample.addAttribute(percent, float(row[4]))
+    required = {"totalInputReads", "mappedReads", "percentMappedReads", "duplicateReads", "percentDuplicateReads", "meanInsertSize"}
+    missing = sorted(required - set(sample.attribute2value))
+    if missing:
+        raise ValueError("Missing sample-wide mapping metrics in " + fileName + ": " + ", ".join(missing))
+    return sample
+
 def parseMappingMetrics(samples, workbook, capture, cDemultiplexSamples):
     worksheet = workbook.add_worksheet("Summary")
     worksheet.set_column(0, 11, 13)
@@ -976,8 +1005,12 @@ def parseMappingMetrics(samples, workbook, capture, cDemultiplexSamples):
         if not os.path.exists(fileName):
             sys.stderr.write(f"{fileName} does not exist. Mapping metrics will not be reported.\n")
             continue
-        IN = open(fileName, "r")
         baseName = os.path.basename(fileName)
+        if os.path.basename(os.path.dirname(fileName)).startswith("Sample_"):
+            sampleName = baseName[:-len(".mapping_metrics.csv")]
+            samples[sampleName] = parseSampleMappingSummary(fileName)
+            continue
+        IN = open(fileName, "r")
         tumorSampleName = ''
         normalSampleName = ''
         oPair = re.compile('(.+)_vs_(.+).mapping_metrics.csv') 
@@ -1313,6 +1346,7 @@ def main(argv):
             sys.stderr.write("Unable to identify the flowcell ID from run name in the unaligned path. No yield and Q30 from demultiplex results will be reported.\n") 
 
     parseMappingMetrics(samples, workbook, capture, cDemultiplexSamples)
+    add_methylation_worksheets(workbook, args.project)
     #parseVariantCallingMetrics(samples, workbook)
     #parseVQSR(samples,workbook)
 

@@ -1,0 +1,32 @@
+{
+  "capture_date": "2026-11-06",
+  "scope": "Methylation reporting and DME packaging update",
+  "production_read_identity": "chenx3 (GitHub publication only)",
+  "files": [
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/Snakefile",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/Snakefile",
+      "sha256": "7554c2861a4f6af60f93ab555a2716d108991fb8e459e3457734f260efb12bc9"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/run_report_dragen_5base.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/run_report_dragen_5base.py",
+      "sha256": "bde240a593473e398d6e25cbbe91dc6a16d139eba5613f2f41082f116a17a988"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/run_meta2json_dragen_5base.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/run_meta2json_dragen_5base.py",
+      "sha256": "124905a8ee50afa45cef38779e6168a8bb3b03de08c5dc79337e222e293bf14e"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/methylation_5base.py",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/methylation_5base.py",
+      "sha256": "a184949996192fea121e50eb9ed25c734ad7e1d033769e96799fc25960016375"
+    },
+    {
+      "repository_path": "production/currentsnake/dragen/new_pipes/wgs_wes/5-base/README.md",
+      "source_path": "/mnt/ccrsf-ifx/Software/scripts/bin/currentsnake/dragen/new_pipes/wgs_wes/5-base/README.md",
+      "sha256": "23d476e8b4be7fc58892f8ad19f123b25c52cb7bb6293b57b7998f75a4ffd14c"
+    }
+  ]
+}

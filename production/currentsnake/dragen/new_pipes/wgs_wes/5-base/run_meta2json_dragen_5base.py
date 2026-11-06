@@ -17,6 +17,7 @@
 
 import re,os,sys,warnings,argparse,subprocess,glob,gzip,datetime
 from xml.dom import minidom
+from methylation_5base import plan_methylation_archive
 # Add the shared scripts directory containing the 'lib' package to the Python path
 lib_dir = '/mnt/ccrsf-ifx/Software/scripts'
 sys.path.insert(0, lib_dir)
@@ -398,10 +399,13 @@ def configAnalysisDirectory(path, flowcellID, runName, sampleName, instrument, *
 
     #currentWorkingPath = os.getcwd()
     xlsxfile = f"{samples[sampleName].attribute2value['ProjectName']}_{flowcellID}_dragen"
-    if os.path.isfile(f'{xlsxfile}_methylMetrics.xlsx'):
-        xlsxfile += f'_methylMetrics.xlsx'
+    # MethylMetrics is now inside the canonical final report. Keep legacy fallback.
+    if os.path.isfile(f'{xlsxfile}.xlsx'):
+        xlsxfile += '.xlsx'
+    elif os.path.isfile(f'{xlsxfile}_methylMetrics.xlsx'):
+        xlsxfile += '_methylMetrics.xlsx'
     else:
-        xlsxfile += f'.xlsx'
+        xlsxfile += '.xlsx'
     if os.path.isfile(xlsxfile):
         xlsxfileout = analysisPath + "/" + xlsxfile
         if not os.path.exists(xlsxfileout):
@@ -734,6 +738,13 @@ def configAnalysisDirectory(path, flowcellID, runName, sampleName, instrument, *
     else:
         sys.stdout.write("No tumor-only variant results for archiving...\n")
 
+    methylationTar, methylationCmd, methylationMembers = plan_methylation_archive(
+        args.analysisFolder, analysisPath,
+        samples[sampleName].attribute2value["ReferenceGenome"], refAnnotation)
+    tarCmd += methylationCmd
+    OUT.write(methylationTar + "\n")
+    sys.stdout.write("Methylation archive planned: {} files in {}\n".format(len(methylationMembers), methylationTar))
+
     OUT.close()
     return(tarCmd)
 
@@ -796,12 +807,14 @@ def configWorkingDirectory(flowcellID, runName, sampleName, instrument, **sample
     OUT.write("#SBATCH --time=100:00:00\n")
     OUT.write("#SBATCH --mail-type=END\n")
     OUT.write("#SBATCH --no-requeue\n")
+    computeGuard = 'test -n "${SLURM_JOB_ID:-}" || { echo "Run archive/checksum/upload on an allocated compute node (sbatch this script)." >&2; exit 1; }\n'
+    OUT.write(computeGuard)
     OUT.write(
         f"module load java/21\n"
         f"export HPC_DM_UTILS={pathHPCDMECLU}/utils"
         f" && source $HPC_DM_UTILS/functions\n"
     )
-    cmdUpload = (
+    cmdUpload = computeGuard + (
         f"module load java/21\n"
         f"export HPC_DM_UTILS={pathHPCDMECLU}/utils"
         f" && source $HPC_DM_UTILS/functions\n"

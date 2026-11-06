@@ -1079,7 +1079,7 @@ def dragen_report_joint():
         return([])
 
 rule dragen_report:
-    input: report_result, dragen_report_joint(), genome_specific_rules()
+    input: report_result, dragen_report_joint(), genome_specific_rules(), appliance_completions
     output: dreport, wreport
     params: prefix = project_name + "_" + currentFlowcell + "_Metadata.txt", pipe = dragen_report_pipe, unalignedFolder = config.unaligned
     shell: "cd {one_up}; {program.report_5base} -pipe {params.pipe} -m {params.prefix} -p {project_name} -uf {params.unalignedFolder} -o {dreport} && /mnt/ccrsf-ifx/Software/scripts/bin/run_wordreport_dragen.py -i {dreport} -r {currentRunName} -p {project_name}"
@@ -1098,7 +1098,7 @@ rule dragen_usage:
             OUT.write(f'{currentRunName},{project_name},{totalUsage}\n')
 
 rule meta2json:
-    input: combine_and_variant_analysis(), combine_maf_complete()
+    input: combine_and_variant_analysis(), combine_maf_complete(), dreport, wreport
     output: log = one_up + "/csafe_" + project_name + "_" + currentRunName + "_fastqFileList.log", err = one_up + "/csafe_" + project_name + "_" + currentRunName + "_fastqFileList.err"
     run:
         i = 0

@@ -74,7 +74,7 @@ The legacy `bbtools` rule now runs the shared `samtools_qc.py` helper with samto
 
 Standard name collation and paired FASTQ conversion retain the existing category-0/singleton discard behavior and exclude secondary/supplementary records during FASTQ conversion. Paired names, counts, FASTQ structure and sequence/quality lengths are validated before outputs are published. Validation JSON and sampling completion files are declared workflow outputs. Existing downstream BAM/FASTQ names and FastQScreen/Kraken/Krona dependencies remain compatible. Sampling is capped at four concurrent jobs by `sampling_slots=4`.
 
-Both the main option-8 wrapper and the prepare-only helper use `setup_5base.py` to configure exclusive DRAGEN jobs with `mem=0` (all Slurm-schedulable node memory). This applies only to the five appliance rules; CPU-job memory settings remain unchanged. Existing populated projects are not automatically updated or restarted.
+Both the main option-8 wrapper and the prepare-only helper use `setup_5base.py` to configure exclusive DRAGEN jobs with `mem=0` (all Slurm-schedulable node memory). This applies only to the five appliance rules; CPU-job memory settings remain unchanged. No project-specific retry sample, dn006 pin or 384G override is carried into these templates. Existing populated projects are not automatically updated or restarted.
 
 ## Multi-flowcell input
 
@@ -93,3 +93,9 @@ Each flowcell/lane/chunk contributes a separate `fastq_list.csv` row with a uniq
 This change retains DRAGEN 4.5.4, hg38, paired reads, existing methylation masking, samtools QC and node-pool/resource policies. Multi-flowcell support changes input grouping, not scientific caller settings. Inspect the generated manifest and dry-run before choosing whether to submit. These checks establish metadata consistency, not an independent biological identity assay.
 
 For an independently confirmed reference-label error, put a regular `reference_overrides.csv` in the **new** analysis directory before setup. Its exact header is `Sample_Name,Reference_Genome,Reason`; each explicitly confirmed sample needs one row with `hg38` and a nonempty reason. This file may coexist with `contrast.csv`. There is no implicit correction: the input manifest preserves original metadata, effective identities, and the override/reason. Overrides cannot change sample, library, index, or project identities. Original run metadata is never edited by setup.
+
+## Methylation reporting and DME packaging
+The canonical final *_dragen.xlsx now includes MethylMetrics (sample-wide totals and CpG/CHG/CHH/unknown-context methylation) and MethylQC (lambda and pUC19 controls). Counts are C observations, not unique genomic sites. Rates are DRAGEN's global 0-100 percentages, never averages of per-read-group percentages. The legacy summaryMethylMetrics.py is not required. Native metrics remain available in the archive.
+The dedicated run_meta2json_dragen_5base.py includes methylation_calling.tar in the analysis upload list, with DME object metadata and a null-delimited member inventory. It includes native sample/control CX reports, sample/control M-bias reports, and methyl_metrics.csv from Sample_* and Pair_* directories. BAMs and FASTQs are excluded from this additional archive.
+Archive creation is deferred to the generated Slurm upload script; --skipDME prepares metadata/scripts only. Run tar/checksums/uploads on allocated compute nodes. A temporary archive is renamed only after successful tar, and the existing MD5/registration/check chain handles the new archive. The canonical final Excel is preferred over legacy *_methylMetrics.xlsx.
+The report waits for all appliance completion markers; analysis packaging waits for the final Excel and Word reports.
